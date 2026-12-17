@@ -1241,7 +1241,11 @@ async def generate_pptx(
 
         # 设置背景
         slide.background.fill.solid()
-        slide.background.fill.fore_color.rgb = RGBColor(*theme["bg"])
+        slide.background.fill.fore_color.rgb = RGBColor(*theme["slide.background.fill.fore_color.rgb = RGBColor(
+    theme["bg"][0],
+    theme["bg"][1],
+    theme["bg"][2]
+)bg"])
 
         # 封面
         if index == 0 or slide_type == "cover":
