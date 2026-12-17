@@ -703,7 +703,7 @@ async def ai_write(
 直接输出正文，不要输出创作说明。
 """
 
-    try:
+        try:
         result = await ask_ai(prompt)
 
         return {
@@ -711,7 +711,7 @@ async def ai_write(
             "content": result
         }
 
-        except Exception as e:
+    except Exception as e:
         print(
             f"AI写作异常：{type(e).__name__}: {e}",
             flush=True
@@ -723,7 +723,6 @@ async def ai_write(
                 "detail": "AI生成失败，请检查服务配置或稍后重试"
             }
         )
-
 
 # -----------------------------
 # Word生成接口
