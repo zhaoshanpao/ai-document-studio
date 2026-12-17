@@ -409,6 +409,39 @@ button:disabled {
         <div id="previewArea" style="display:none;">
             <h3>生成内容预览</h3>
             <div id="aiPreview" class="preview"></div>
+            <div class="optimize-tools" style="margin-top:20px;">
+
+    <h3>AI一键优化</h3>
+
+    <p class="hint">选择需要的优化方式，AI将直接修改当前文章。</p>
+
+    <div style="display:flex;flex-wrap:wrap;gap:10px;">
+
+        <button type="button" onclick="optimizeAI('polish')">
+            ✨ AI润色
+        </button>
+
+        <button type="button" onclick="optimizeAI('expand')">
+            📝 内容扩写
+        </button>
+
+        <button type="button" onclick="optimizeAI('shorten')">
+            ✂️ 内容缩写
+        </button>
+
+        <button type="button" onclick="optimizeAI('correct')">
+            🔍 智能纠错
+        </button>
+
+        <button type="button" onclick="optimizeAI('academic')">
+            🎓 学术化改写
+        </button>
+
+    </div>
+
+    <div id="optimizeStatus" class="status"></div>
+
+</div>
             <p class="hint">
                 下方保留原始内容供Word导出使用，下载时会自动转换标题和格式。
             </p>
@@ -599,6 +632,74 @@ function applyTemplate() {
 
     requirements.value = templates[template];
 
+}
+async function optimizeAI(action) {
+
+    const contentBox = document.querySelector(
+        '#wordForm [name="content"]'
+    );
+
+    const content = contentBox.value.trim();
+
+    const status = document.getElementById("optimizeStatus");
+
+    if (!content) {
+        alert("请先生成文章内容");
+        return;
+    }
+
+    const actionNames = {
+        polish: "AI正在润色文章……",
+        expand: "AI正在扩写内容……",
+        shorten: "AI正在缩写文章……",
+        correct: "AI正在检查错误……",
+        academic: "AI正在进行学术化改写……"
+    };
+
+    status.textContent = actionNames[action] || "AI正在优化……";
+
+    const buttons = document.querySelectorAll(
+        ".optimize-tools button"
+    );
+
+    buttons.forEach(button => button.disabled = true);
+
+    try {
+
+        const formData = new FormData();
+
+        formData.append("content", content);
+        formData.append("action", action);
+
+        const response = await fetch("/ai-optimize", {
+            method: "POST",
+            body: formData
+        });
+
+        const data = await response.json();
+
+        if (!response.ok || !data.success) {
+            throw new Error(data.detail || "优化失败");
+        }
+
+        // 更新Word导出内容
+        contentBox.value = data.content;
+
+        // 更新网页预览
+        document.getElementById("aiPreview").innerHTML =
+            renderMarkdown(data.content);
+
+        status.textContent = "优化完成！可以继续优化或下载Word。";
+
+    } catch (error) {
+
+        status.textContent = "优化失败：" + error.message;
+
+    } finally {
+
+        buttons.forEach(button => button.disabled = false);
+
+    }
 }
 async function generateAI() {
 
