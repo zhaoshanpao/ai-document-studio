@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from docx import Document
 from docx.shared import Pt, RGBColor
 from pptx import Presentation
+from pptx.dml.color import RGBColor as PPTRGBColor
 from pptx.util import Inches, Pt as PPTPt
 
 
@@ -1214,7 +1215,7 @@ async def generate_pptx(
         paragraph.text = str(text)
         paragraph.font.size = PPTPt(size)
         paragraph.font.bold = bold
-        paragraph.font.color.rgb = RGBColor(*color)
+        paragraph.font.color.rgb = PPTRGBColor(*color)
 
         return box
 
@@ -1225,7 +1226,7 @@ async def generate_pptx(
             Inches(w), Inches(h)
         )
         shape.fill.solid()
-        shape.fill.fore_color.rgb = RGBColor(*color)
+        shape.fill.fore_color.rgb = PPTRGBColor(*color)
         shape.line.fill.background()
         return shape
 
@@ -1241,9 +1242,7 @@ async def generate_pptx(
 
         # 设置背景
         slide.background.fill.solid()
-       slide.background.fill.fore_color.rgb = RGBColor(
-    *theme["bg"]
-)
+        slide.background.fill.fore_color.rgb = PPTRGBColor(*theme["bg"])
 
         # 封面
         if index == 0 or slide_type == "cover":
