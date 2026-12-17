@@ -779,6 +779,92 @@ async def ai_write(
 # Word生成接口
 # -----------------------------
 
+# -----------------------------
+# AI一键优化接口
+# -----------------------------
+
+@app.post("/ai-optimize")
+async def ai_optimize(
+    content: str = Form(...),
+    action: str = Form(...)
+):
+    content = content.strip()
+
+    if not content:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "success": False,
+                "detail": "没有找到需要优化的内容"
+            }
+        )
+
+    if len(content) > 30000:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "success": False,
+                "detail": "文章内容过长，请适当缩短后再试"
+            }
+        )
+
+    actions = {
+        "polish": "润色：改善语言表达，使文章更加流畅、自然、专业。保留原意和原有结构。",
+        "expand": "扩写：适当增加论据、解释和细节，使内容更加充实。不得编造事实和数据。",
+        "shorten": "缩写：精简重复和冗余内容，保留核心观点和重要信息。",
+        "correct": "纠错：检查错别字、语病、标点、逻辑错误，并进行必要修正。",
+        "academic": "学术化：将语言调整为规范、严谨的学术表达，保持原文核心观点。"
+    }
+
+    if action not in actions:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "success": False,
+                "detail": "不支持的优化类型"
+            }
+        )
+
+    prompt = f"""
+请对下面的文章执行指定的优化任务。
+
+优化任务：
+{actions[action]}
+
+重要要求：
+1. 保留原文的核心观点和真实信息。
+2. 不得编造实验数据、调查结果、参考文献或事实。
+3. 尽可能保留原文的Markdown标题和列表结构。
+4. 不要输出修改说明。
+5. 直接输出优化后的完整文章。
+
+原文内容：
+
+{content}
+"""
+
+    try:
+        result = await ask_ai(prompt)
+
+        return {
+            "success": True,
+            "content": result
+        }
+
+    except Exception as e:
+        print(
+            f"AI优化异常：{type(e).__name__}: {e}",
+            flush=True
+        )
+
+        return JSONResponse(
+            status_code=500,
+            content={
+                "success": False,
+                "detail": "AI优化失败，请稍后重试"
+            }
+        )
+
 @app.post("/generate-docx")
 async def generate_docx(
     title: str = Form(...),
