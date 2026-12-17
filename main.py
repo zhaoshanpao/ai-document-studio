@@ -95,7 +95,7 @@ async def ask_ai(prompt):
         return result["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError):
         raise ValueError("AI返回内容格式异常，请重新尝试")
-        async def plan_ppt(title, content, style):
+async def plan_ppt(title, content, style):
     """使用AI自动规划PPT页面结构"""
 
     allowed_styles = ["科技风", "商务风", "学术风", "简约风"]
