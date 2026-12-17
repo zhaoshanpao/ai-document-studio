@@ -1,5 +1,6 @@
 import os
 import re
+import json
 from urllib.parse import quote
 
 import httpx
@@ -94,6 +95,130 @@ async def ask_ai(prompt):
         return result["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError):
         raise ValueError("AI返回内容格式异常，请重新尝试")
+        async def plan_ppt(title, content, style):
+    """使用AI自动规划PPT页面结构"""
+
+    allowed_styles = ["科技风", "商务风", "学术风", "简约风"]
+
+    if style not in allowed_styles:
+        style = "科技风"
+
+    prompt = f"""
+你是一名专业的PPT策划师和演示文稿设计师。
+
+请根据用户提供的主题和内容，规划一份高质量中文PPT。
+
+PPT标题：{title}
+设计风格：{style}
+
+用户提供的内容：
+{content[:12000]}
+
+请遵守以下要求：
+
+1. 根据内容自动决定合理的幻灯片数量，通常为6至12页。
+2. 第一页必须是封面。
+3. 内容按照逻辑划分，避免大段文字堆积。
+4. 每页设置一个清晰的标题。
+5. 每页安排2至5个简洁的要点。
+6. 根据内容安排目录页、章节页、普通内容页和总结页。
+7. 不要编造用户材料中没有依据的数据、研究结果或事实。
+8. 语言专业、简洁，适合正式演示。
+9. 最后一页应当是总结或展望。
+
+请严格按照以下JSON格式返回，不要输出Markdown代码块或其他解释：
+
+{{
+  "slides": [
+    {{
+      "type": "cover",
+      "title": "PPT标题",
+      "subtitle": "副标题",
+      "points": []
+    }},
+    {{
+      "type": "content",
+      "title": "页面标题",
+      "points": [
+        "要点一",
+        "要点二",
+        "要点三"
+      ]
+    }},
+    {{
+      "type": "summary",
+      "title": "总结与展望",
+      "points": [
+        "总结要点一",
+        "总结要点二"
+      ]
+    }}
+  ]
+}}
+"""
+
+    result = await ask_ai(prompt)
+
+    # 清理AI可能返回的Markdown代码块
+    result = result.strip()
+    result = re.sub(r"^```(?:json)?\s*", "", result)
+    result = re.sub(r"\s*```$", "", result)
+
+    # 解析JSON
+    try:
+        data = json.loads(result)
+    except json.JSONDecodeError:
+        start = result.find("{")
+        end = result.rfind("}")
+
+        if start == -1 or end == -1:
+            raise ValueError("AI没有返回有效的PPT规划")
+
+        data = json.loads(result[start:end + 1])
+
+    slides = data.get("slides")
+
+    if not isinstance(slides, list) or not slides:
+        raise ValueError("AI返回的PPT页面结构为空")
+
+    # 限制页数，防止生成内容过多
+    slides = slides[:15]
+
+    valid_slides = []
+
+    for item in slides:
+        if not isinstance(item, dict):
+            continue
+
+        slide_title = str(item.get("title", "")).strip()
+        points = item.get("points", [])
+
+        if not slide_title:
+            continue
+
+        if not isinstance(points, list):
+            points = []
+
+        points = [
+            str(point).strip()
+            for point in points
+            if str(point).strip()
+        ]
+
+        valid_slides.append({
+            "type": str(item.get("type", "content")),
+            "title": slide_title[:80],
+            "subtitle": str(item.get("subtitle", ""))[:200],
+            "points": points[:6]
+        })
+
+    if not valid_slides:
+        raise ValueError("AI规划结果无法生成有效幻灯片")
+
+    # 确保第一页是封面
+    valid_slides[0]["type"] = "cover"
+
+    return valid_slides
 # -----------------------------
 # Markdown解析：Word
 # -----------------------------
@@ -476,6 +601,13 @@ button:disabled {
 
             <label>PPT内容</label>
             <textarea name="content" placeholder="请输入PPT内容，每段内容可以用空行分隔" required></textarea>
+            <label>PPT设计风格</label>
+<select name="style">
+    <option value="科技风">科技风</option>
+    <option value="商务风">商务风</option>
+    <option value="学术风">学术风</option>
+    <option value="简约风">简约风</option>
+</select>
 
             <button type="submit" class="secondary">下载PPT</button>
 
@@ -1021,64 +1153,245 @@ async def generate_docx(
 @app.post("/generate-pptx")
 async def generate_pptx(
     title: str = Form(...),
-    content: str = Form(...)
+    content: str = Form(...),
+    style: str = Form("科技风")
 ):
-
-    prs = Presentation()
-
-    # 封面
-    slide = prs.slides.add_slide(prs.slide_layouts[0])
-    slide.shapes.title.text = title
-
-    if slide.placeholders:
-        try:
-            slide.placeholders[1].text = "AI文档工作室生成"
-        except (KeyError, IndexError):
-            pass
-
-    # 按空行拆分内容
-    sections = [
-        part.strip()
-        for part in re.split(r"\\n\\s*\\n", content)
-        if part.strip()
-    ]
-
-    if not sections:
-        sections = [content]
-
-    for index, section_text in enumerate(sections):
-
-        slide = prs.slides.add_slide(prs.slide_layouts[1])
-
-        lines = section_text.splitlines()
-
-        slide_title = lines[0].strip()
-
-        slide_title = re.sub(r"^#{1,3}\\s*", "", slide_title)
-
-        slide.shapes.title.text = slide_title[:80]
-
-        body = slide.placeholders[1].text_frame
-        body.clear()
-
-        for line in lines[1:]:
-
-            text = line.strip()
-
-            if not text:
-                continue
-
-            text = re.sub(r"^[-*+]\\s*", "", text)
-            text = re.sub(r"^\\d+[.、]\\s*", "", text)
-            text = re.sub(r"^#{1,3}\\s*", "", text)
-            text = text.replace("**", "").replace("*", "")
-
-            paragraph = body.add_paragraph()
-            paragraph.text = text
-            paragraph.font.size = PPTPt(20)
-
     from io import BytesIO
 
+    # 1. 调用AI规划PPT
+    slides_data = await plan_ppt(title, content, style)
+
+    # 2. 设置PPT页面
+    prs = Presentation()
+    prs.slide_width = Inches(13.333)
+    prs.slide_height = Inches(7.5)
+
+    # 3. 根据风格选择配色
+    themes = {
+        "科技风": {
+            "bg": (13, 25, 48),
+            "accent": (0, 180, 255),
+            "title": (255, 255, 255),
+            "text": (220, 230, 245)
+        },
+        "商务风": {
+            "bg": (245, 247, 250),
+            "accent": (25, 75, 130),
+            "title": (25, 45, 70),
+            "text": (65, 75, 90)
+        },
+        "学术风": {
+            "bg": (248, 249, 246),
+            "accent": (40, 105, 90),
+            "title": (35, 65, 60),
+            "text": (65, 75, 70)
+        },
+        "简约风": {
+            "bg": (250, 250, 250),
+            "accent": (90, 90, 90),
+            "title": (35, 35, 35),
+            "text": (85, 85, 85)
+        }
+    }
+
+    theme = themes.get(style, themes["科技风"])
+
+    def add_text(slide, text, x, y, w, h,
+                 size, color, bold=False):
+        box = slide.shapes.add_textbox(
+            Inches(x), Inches(y),
+            Inches(w), Inches(h)
+        )
+
+        frame = box.text_frame
+        frame.word_wrap = True
+        frame.margin_left = Inches(0.08)
+        frame.margin_right = Inches(0.08)
+        frame.margin_top = Inches(0.05)
+        frame.margin_bottom = Inches(0.05)
+
+        paragraph = frame.paragraphs[0]
+        paragraph.text = str(text)
+        paragraph.font.size = PPTPt(size)
+        paragraph.font.bold = bold
+        paragraph.font.color.rgb = RGBColor(*color)
+
+        return box
+
+    def add_rectangle(slide, x, y, w, h, color):
+        shape = slide.shapes.add_shape(
+            1,
+            Inches(x), Inches(y),
+            Inches(w), Inches(h)
+        )
+        shape.fill.solid()
+        shape.fill.fore_color.rgb = RGBColor(*color)
+        shape.line.fill.background()
+        return shape
+
+    # 4. 逐页生成幻灯片
+    for index, item in enumerate(slides_data):
+
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+
+        slide_type = item["type"]
+        slide_title = item["title"]
+        points = item["points"]
+        subtitle = item.get("subtitle", "")
+
+        # 设置背景
+        slide.background.fill.solid()
+        slide.background.fill.fore_color.rgb = RGBColor(*theme["bg"])
+
+        # 封面
+        if index == 0 or slide_type == "cover":
+
+            add_rectangle(
+                slide, 0, 0, 0.16, 7.5,
+                theme["accent"]
+            )
+
+            add_text(
+                slide,
+                "AI DOCUMENT STUDIO",
+                1.0, 1.7, 10.5, 0.5,
+                16, theme["accent"], True
+            )
+
+            add_text(
+                slide,
+                slide_title,
+                1.0, 2.5, 10.8, 1.5,
+                34, theme["title"], True
+            )
+
+            if subtitle:
+                add_text(
+                    slide,
+                    subtitle,
+                    1.05, 4.2, 10, 0.8,
+                    20, theme["text"]
+                )
+
+            add_rectangle(
+                slide,
+                1.05, 5.5, 2.0, 0.06,
+                theme["accent"]
+            )
+
+            add_text(
+                slide,
+                "AI文档工作室 · 智能演示文稿",
+                1.05, 5.85, 9, 0.5,
+                13, theme["text"]
+            )
+
+        # 总结页
+        elif slide_type == "summary":
+
+            add_rectangle(
+                slide, 0, 0, 13.333, 0.16,
+                theme["accent"]
+            )
+
+            add_text(
+                slide,
+                "SUMMARY",
+                0.9, 0.8, 10, 0.5,
+                15, theme["accent"], True
+            )
+
+            add_text(
+                slide,
+                slide_title,
+                0.9, 1.5, 11.5, 1.0,
+                30, theme["title"], True
+            )
+
+            for point_index, point in enumerate(points):
+                y = 3.0 + point_index * 0.65
+
+                add_rectangle(
+                    slide,
+                    1.0, y + 0.12, 0.12, 0.12,
+                    theme["accent"]
+                )
+
+                add_text(
+                    slide,
+                    point,
+                    1.35, y, 10.8, 0.55,
+                    20, theme["text"]
+                )
+
+        # 普通内容页
+        else:
+
+            add_rectangle(
+                slide, 0, 0, 13.333, 0.14,
+                theme["accent"]
+            )
+
+            add_text(
+                slide,
+                f"SECTION {index:02d}",
+                0.75, 0.55, 10, 0.35,
+                12, theme["accent"], True
+            )
+
+            add_text(
+                slide,
+                slide_title,
+                0.75, 1.05, 11.8, 0.9,
+                27, theme["title"], True
+            )
+
+            add_rectangle(
+                slide,
+                0.8, 2.05, 1.1, 0.055,
+                theme["accent"]
+            )
+
+            # 根据要点数量自动调整布局
+            if len(points) <= 3:
+                card_height = 1.0
+                gap = 0.35
+                start_y = 2.65
+            else:
+                card_height = 0.62
+                gap = 0.2
+                start_y = 2.55
+
+            for point_index, point in enumerate(points):
+
+                y = start_y + point_index * (
+                    card_height + gap
+                )
+
+                add_rectangle(
+                    slide,
+                    0.9, y, 0.12, card_height,
+                    theme["accent"]
+                )
+
+                add_text(
+                    slide,
+                    point,
+                    1.25, y + 0.05,
+                    10.9, card_height - 0.05,
+                    18 if len(points) > 3 else 21,
+                    theme["text"]
+                )
+
+        # 页码
+        add_text(
+            slide,
+            f"{index + 1:02d} / {len(slides_data):02d}",
+            11.5, 7.05, 1.1, 0.25,
+            10, theme["text"]
+        )
+
+    # 5. 保存PPT
     buffer = BytesIO()
     prs.save(buffer)
 
