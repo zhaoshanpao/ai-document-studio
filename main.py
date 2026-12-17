@@ -370,6 +370,20 @@ button:disabled {
 
     <div class="card">
         <h2>一、AI智能写作</h2>
+        <label>选择专业模板</label>
+<select id="template" onchange="applyTemplate()">
+    <option value="">请选择模板（也可以不选）</option>
+    <option value="论文">大学课程论文</option>
+    <option value="课程报告">课程报告</option>
+    <option value="实验报告">实验报告</option>
+    <option value="实习报告">实习报告</option>
+    <option value="简历">个人简历</option>
+    <option value="工作总结">工作总结</option>
+    <option value="商业计划书">商业计划书</option>
+    <option value="活动策划书">活动策划书</option>
+    <option value="调研报告">调研报告</option>
+</select>
+<p class="hint">选择模板后，系统会自动填写对应的写作要求。</p>
 
         <label>写作主题</label>
         <input id="topic" placeholder="例如：人工智能的发展与未来">
@@ -550,6 +564,42 @@ function renderMarkdown(content) {
 }
 
 
+function applyTemplate() {
+
+    const template = document.getElementById("template").value;
+
+    const requirements = document.getElementById("requirements");
+
+    const templates = {
+
+        "论文": "请按照大学课程论文的规范撰写。包含论文标题、摘要、关键词、引言、正文、结论和参考文献。要求论点明确、逻辑严谨、语言正式，避免空洞表达。",
+
+        "课程报告": "请按照大学课程报告的格式撰写。包含报告背景、学习目标、主要内容、分析讨论、学习收获和总结。要求内容充实、结构清晰。",
+
+        "实验报告": "请按照大学实验报告的规范撰写。包含实验目的、实验原理、实验仪器与材料、实验步骤、实验数据、结果分析和实验结论。不得编造实验数据。",
+
+        "实习报告": "请按照大学生实习报告的格式撰写。包含实习目的、实习单位及岗位、实习内容、实践过程、问题与收获、实习总结。",
+
+        "简历": "请按照现代求职简历的规范撰写。突出个人教育背景、专业技能、项目经历、实践经历和个人优势。内容简洁、真实，不得虚构个人经历。",
+
+        "工作总结": "请按照正式工作总结的格式撰写。包含工作目标、主要工作内容、完成情况、存在的问题、经验总结和下一阶段计划。",
+
+        "商业计划书": "请按照专业商业计划书的格式撰写。包含项目概述、市场分析、产品服务、商业模式、竞争优势、营销策略、运营计划和财务规划。数据不明确时不得编造。",
+
+        "活动策划书": "请按照正式活动策划书的格式撰写。包含活动背景、活动目的、活动主题、活动时间地点、活动对象、活动流程、人员分工、预算和应急预案。",
+
+        "调研报告": "请按照专业调研报告的格式撰写。包含调研背景、调研目的、调研方法、调研内容、调查结果、问题分析和对策建议。不得编造调查数据。"
+
+    };
+
+    if (!template) {
+        requirements.value = "";
+        return;
+    }
+
+    requirements.value = templates[template];
+
+}
 async function generateAI() {
 
     const topic = document.getElementById("topic").value.trim();
