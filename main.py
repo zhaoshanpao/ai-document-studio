@@ -81,12 +81,12 @@ async def ask_ai(prompt):
             json=payload
         )
 
-    if response.status_code != 200:
-    print(
-        f"AI API错误，状态码：{response.status_code}，返回：{response.text[:1000]}",
-        flush=True
-    )
-    raise ValueError("AI服务请求失败")
+       if response.status_code != 200:
+        print(
+            f"AI API错误，状态码：{response.status_code}，返回：{response.text[:1000]}",
+            flush=True
+        )
+        raise ValueError("AI服务请求失败")
 
     result = response.json()
 
