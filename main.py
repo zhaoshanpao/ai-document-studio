@@ -82,7 +82,11 @@ async def ask_ai(prompt):
         )
 
     if response.status_code != 200:
-        raise ValueError("AI服务暂时无法完成请求，请稍后重试")
+    print(
+        f"AI API错误，状态码：{response.status_code}，返回：{response.text[:1000]}",
+        flush=True
+    )
+    raise ValueError("AI服务请求失败")
 
     result = response.json()
 
@@ -709,7 +713,11 @@ async def ai_write(
             "content": result
         }
 
-    except Exception:
+        except Exception as e:
+        print(
+            f"AI写作异常：{type(e).__name__}: {e}",
+            flush=True
+        )
         return JSONResponse(
             status_code=500,
             content={
