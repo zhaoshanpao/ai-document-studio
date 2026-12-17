@@ -81,7 +81,7 @@ async def ask_ai(prompt):
             json=payload
         )
 
-       if response.status_code != 200:
+    if response.status_code != 200:
         print(
             f"AI API错误，状态码：{response.status_code}，返回：{response.text[:1000]}",
             flush=True
@@ -94,8 +94,6 @@ async def ask_ai(prompt):
         return result["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError):
         raise ValueError("AI返回内容格式异常，请重新尝试")
-
-
 # -----------------------------
 # Markdown解析：Word
 # -----------------------------
