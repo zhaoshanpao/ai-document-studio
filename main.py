@@ -1,4 +1,5 @@
 from io import BytesIO
+from urllib.parse import quote
 from fastapi import FastAPI, Form
 from fastapi.responses import HTMLResponse, StreamingResponse
 from docx import Document
@@ -75,7 +76,9 @@ def generate(title: str = Form(...), kind: str = Form(...), content: str = Form(
         return StreamingResponse(
             output,
             media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
-            headers={"Content-Disposition": f'attachment; filename="{filename}.pptx"'}
+            headers={
+    "Content-Disposition": f"attachment; filename=document.pptx; filename*=UTF-8''{quote(filename)}.pptx"
+}
         )
 
     doc = Document()
@@ -87,5 +90,7 @@ def generate(title: str = Form(...), kind: str = Form(...), content: str = Form(
     return StreamingResponse(
         output,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        headers={"Content-Disposition": f'attachment; filename="{filename}.docx"'}
+        headers={
+    "Content-Disposition": f"attachment; filename=document.docx; filename*=UTF-8''{quote(filename)}.docx"
+}
     )
