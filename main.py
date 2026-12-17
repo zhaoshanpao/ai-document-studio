@@ -656,7 +656,6 @@ async def ai_write(
     requirements: str = Form(""),
     length: str = Form("1500")
 ):
-
     topic = topic.strip()
     requirements = requirements.strip()
 
@@ -703,7 +702,7 @@ async def ai_write(
 直接输出正文，不要输出创作说明。
 """
 
-        try:
+    try:
         result = await ask_ai(prompt)
 
         return {
@@ -716,6 +715,7 @@ async def ai_write(
             f"AI写作异常：{type(e).__name__}: {e}",
             flush=True
         )
+
         return JSONResponse(
             status_code=500,
             content={
@@ -723,6 +723,7 @@ async def ai_write(
                 "detail": "AI生成失败，请检查服务配置或稍后重试"
             }
         )
+
 
 # -----------------------------
 # Word生成接口
