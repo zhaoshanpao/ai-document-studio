@@ -13,10 +13,12 @@ from pptx.dml.color import RGBColor as PPTRGBColor
 from pptx.util import Inches, Pt as PPTPt
 from orders import router as orders_router
 from security import PublicRateLimitMiddleware
+from customer_page import router as customer_page_router
 
 
 app = FastAPI(title="AI文档工作室", version="0.8.0")
 app.include_router(orders_router)
+app.include_router(customer_page_router)
 app.add_middleware(PublicRateLimitMiddleware)
 
 API_KEY = os.getenv("AI_API_KEY", "")
