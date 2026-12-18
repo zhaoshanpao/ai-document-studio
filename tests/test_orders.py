@@ -293,9 +293,10 @@ def test_customer_page_and_query_token_rejected():
 
 
 
-def test_public_ai_endpoint_rate_limit_without_calling_ai():
+def test_public_ai_endpoint_rate_limit_without_calling_ai(monkeypatch):
     from fastapi import FastAPI
     from security import PublicRateLimitMiddleware
+    monkeypatch.setenv("PUBLIC_RATE_LIMIT_ENABLED", "true")
 
     isolated_app = FastAPI()
     isolated_app.add_middleware(PublicRateLimitMiddleware)
