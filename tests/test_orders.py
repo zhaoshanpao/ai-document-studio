@@ -288,3 +288,12 @@ def test_customer_page_and_query_token_rejected():
         f"/api/orders/{order_no}", headers={"X-Customer-Token": token}
     )
     assert header_response.status_code == 200
+
+
+def test_public_ai_endpoint_rate_limit_without_calling_ai():
+    # Missing required form data returns 422 before any provider request.
+    responses = [client.post("/ai-write") for _ in range(5)]
+    assert all(response.status_code == 422 for response in responses)
+    limited = client.post("/ai-write")
+    assert limited.status_code == 429
+    assert "retry-after" in limited.headers
