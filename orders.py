@@ -3,6 +3,7 @@ import sqlite3
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, Form, Header, HTTPException
 from fastapi.responses import HTMLResponse, Response
