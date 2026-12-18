@@ -11,9 +11,11 @@ from docx.shared import Pt, RGBColor
 from pptx import Presentation
 from pptx.dml.color import RGBColor as PPTRGBColor
 from pptx.util import Inches, Pt as PPTPt
+from orders import router as orders_router
 
 
-app = FastAPI(title="AI文档工作室", version="0.3.1")
+app = FastAPI(title="AI文档工作室", version="0.6.0")
+app.include_router(orders_router)
 
 API_KEY = os.getenv("AI_API_KEY", "")
 BASE_URL = os.getenv("AI_BASE_URL", "https://api.siliconflow.cn/v1").rstrip("/")
@@ -615,7 +617,22 @@ button:disabled {
         </form>
     </div>
 
-    <div class="footer">
+
+    <div class="card" id="orderForm">
+        <h2>四、提交制作需求</h2>
+        <p class="hint">提交后会生成订单编号，请保存编号。当前为人工确认订单阶段，暂不在线支付。</p>
+        <form id="customerOrderForm">
+            <label>怎么称呼你</label><input name="customer_name" maxlength="60" required placeholder="姓名或称呼">
+            <label>联系方式</label><input name="contact" maxlength="120" required placeholder="微信号、邮箱或其他联系方式">
+            <label>需要什么服务</label>
+            <select name="service_type"><option>Word文档</option><option>PPT制作</option><option>文档排版</option><option>其他需求</option></select>
+            <label>订单主题</label><input name="title" maxlength="200" required placeholder="例如：课程报告排版">
+            <label>具体需求</label><textarea name="requirements" maxlength="12000" required placeholder="请描述内容、格式、页数、截止时间等"></textarea>
+            <button type="submit" id="orderSubmit">提交需求</button>
+        </form>
+        <div id="orderStatus" class="status"></div>
+    </div>
+\n    <div class="footer">
         AI文档工作室 V0.3.1
     </div>
 
@@ -623,6 +640,25 @@ button:disabled {
 
 
 <script>
+
+document.getElementById("customerOrderForm").addEventListener("submit", async function(e) {
+    e.preventDefault();
+    const button = document.getElementById("orderSubmit");
+    const status = document.getElementById("orderStatus");
+    button.disabled = true;
+    status.textContent = "正在提交需求…";
+    try {
+        const response = await fetch("/api/orders", {method:"POST", body:new FormData(this)});
+        const data = await response.json();
+        if (!response.ok || !data.success) throw new Error(data.detail || "提交失败");
+        status.textContent = "提交成功！订单编号：" + data.order_no + "。请保存该编号，后续联系时提供。";
+        this.reset();
+    } catch (err) {
+        status.textContent = "提交失败：" + err.message;
+    } finally {
+        button.disabled = false;
+    }
+});
 
 function escapeHTML(text) {
     return text.replace(/[&<>"']/g, function(char) {
@@ -924,7 +960,7 @@ async def home():
 async def health():
     return {
         "status": "ok",
-        "version": "0.3.1",
+        "version": "0.6.0",
         "ai_api_configured": bool(API_KEY),
         "model": MODEL
     }
