@@ -156,3 +156,53 @@ def test_admin_can_generate_and_download_word_draft(monkeypatch):
     listed = client.get("/api/admin/orders", headers=headers).json()
     item = next(x for x in listed["orders"] if x["order_no"] == order_no)
     assert item["has_output"] is True
+
+
+
+def test_admin_can_generate_ppt_draft(monkeypatch):
+    import main
+
+    calls = {"count": 0}
+
+    async def fake_ai(prompt):
+        calls["count"] += 1
+        if "严格按照以下JSON格式返回" in prompt:
+            return (
+                '{"slides":['
+                '{"type":"cover","title":"测试演示文稿","subtitle":"自动化测试","points":[]},'
+                '{"type":"content","title":"核心内容","points":["要点一","要点二"]},'
+                '{"type":"summary","title":"总结","points":["完成测试"]}'
+                ']}'
+            )
+        return "# 测试演示文稿\\n\\n这是PPT生成测试内容。"
+
+    monkeypatch.setattr(main, "ask_ai", fake_ai)
+
+    created = client.post(
+        "/api/orders",
+        data={
+            "customer_name": "PPT生成测试",
+            "contact": "test@example.com",
+            "service_type": "PPT制作",
+            "title": "自动化PPT测试",
+            "requirements": "制作三页测试PPT。",
+        },
+    ).json()
+    order_no = created["order_no"]
+    headers = {"X-Admin-Token": "test-admin-token"}
+
+    generated = client.post(
+        f"/api/admin/orders/{order_no}/generate",
+        headers=headers,
+    )
+    assert generated.status_code == 200
+    assert generated.json()["status"] == "待交付"
+    assert calls["count"] == 2
+
+    downloaded = client.get(
+        f"/api/admin/orders/{order_no}/download",
+        headers=headers,
+    )
+    assert downloaded.status_code == 200
+    assert downloaded.content[:2] == b"PK"
+    assert "presentation" in downloaded.headers["content-type"]
