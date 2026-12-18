@@ -633,7 +633,7 @@ button:disabled {
         <div id="orderStatus" class="status"></div>
     </div>
 \n    <div class="footer">
-        AI文档工作室 V0.3.1
+        AI文档工作室 V0.7 开发版
     </div>
 
 </div>
@@ -651,7 +651,7 @@ document.getElementById("customerOrderForm").addEventListener("submit", async fu
         const response = await fetch("/api/orders", {method:"POST", body:new FormData(this)});
         const data = await response.json();
         if (!response.ok || !data.success) throw new Error(data.detail || "提交失败");
-        status.textContent = "提交成功！订单编号：" + data.order_no + "。请保存该编号，后续联系时提供。";
+        status.textContent = "提交成功！订单编号：" + data.order_no + "；查询凭证：" + data.customer_token + "。请立即同时保存这两项信息。凭证只显示这一次，丢失后无法恢复。后续可使用订单编号和凭证查询进度。";
         this.reset();
     } catch (err) {
         status.textContent = "提交失败：" + err.message;
