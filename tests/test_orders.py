@@ -1,0 +1,109 @@
+import os
+import tempfile
+
+# Isolate the test database before importing the application.
+_test_dir = tempfile.TemporaryDirectory()
+os.environ["ORDERS_DB_PATH"] = os.path.join(_test_dir.name, "test-orders.db")
+os.environ["ADMIN_TOKEN"] = "test-admin-token"
+
+from fastapi.testclient import TestClient
+from main import app
+
+client = TestClient(app)
+
+
+def test_health_reports_v060():
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+    assert response.json()["version"] == "0.6.0"
+
+
+def test_customer_can_submit_order():
+    response = client.post(
+        "/api/orders",
+        data={
+            "customer_name": "测试客户",
+            "contact": "test@example.com",
+            "service_type": "Word文档",
+            "title": "课程报告",
+            "requirements": "请整理课程报告结构并生成Word文件。",
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["success"] is True
+    assert data["order_no"].startswith("ADS-")
+    assert "message" in data
+
+
+def test_admin_endpoint_requires_token():
+    response = client.get("/api/admin/orders")
+    assert response.status_code == 401
+
+
+def test_admin_can_list_and_update_order():
+    created = client.post(
+        "/api/orders",
+        data={
+            "customer_name": "订单测试",
+            "contact": "test@example.com",
+            "service_type": "PPT制作",
+            "title": "测试PPT",
+            "requirements": "制作一份测试演示文稿。",
+        },
+    ).json()
+    order_no = created["order_no"]
+
+    headers = {"X-Admin-Token": "test-admin-token"}
+    listed = client.get("/api/admin/orders", headers=headers)
+    assert listed.status_code == 200
+    assert any(order["order_no"] == order_no for order in listed.json()["orders"])
+
+    updated = client.post(
+        f"/api/admin/orders/{order_no}/update",
+        headers=headers,
+        data={
+            "status": "已完成",
+            "revenue": "19.9",
+            "api_cost": "0.01",
+            "labor_cost": "2",
+        },
+    )
+    assert updated.status_code == 200
+
+    listed_again = client.get("/api/admin/orders", headers=headers).json()
+    order = next(item for item in listed_again["orders"] if item["order_no"] == order_no)
+    assert order["status"] == "已完成"
+    assert abs(order["net_profit"] - 17.89) < 0.0001
+
+
+def test_rejects_invalid_service_and_negative_cost():
+    invalid_order = client.post(
+        "/api/orders",
+        data={
+            "customer_name": "测试",
+            "contact": "test@example.com",
+            "service_type": "不支持的服务",
+            "title": "测试",
+            "requirements": "测试需求",
+        },
+    )
+    assert invalid_order.status_code == 400
+
+    created = client.post(
+        "/api/orders",
+        data={
+            "customer_name": "测试",
+            "contact": "test@example.com",
+            "service_type": "Word文档",
+            "title": "测试",
+            "requirements": "测试需求",
+        },
+    ).json()
+    bad_update = client.post(
+        f"/api/admin/orders/{created['order_no']}/update",
+        headers={"X-Admin-Token": "test-admin-token"},
+        data={"status": "已完成", "revenue": "10", "api_cost": "-1", "labor_cost": "0"},
+    )
+    assert bad_update.status_code == 400
