@@ -12,10 +12,14 @@ from pptx import Presentation
 from pptx.dml.color import RGBColor as PPTRGBColor
 from pptx.util import Inches, Pt as PPTPt
 from orders import router as orders_router
+from security import PublicRateLimitMiddleware
+from customer_page import router as customer_page_router
 
 
-app = FastAPI(title="AI文档工作室", version="0.6.0")
+app = FastAPI(title="AI文档工作室", version="0.8.0")
 app.include_router(orders_router)
+app.include_router(customer_page_router)
+app.add_middleware(PublicRateLimitMiddleware)
 
 API_KEY = os.getenv("AI_API_KEY", "")
 BASE_URL = os.getenv("AI_BASE_URL", "https://api.siliconflow.cn/v1").rstrip("/")
@@ -494,6 +498,7 @@ button:disabled {
     <div class="header">
         <h1>AI文档工作室</h1>
         <p>让AI帮助你完成写作、Word文档和PPT制作</p>
+        <p><a href="/order-status">查询订单进度 / 下载交付文件</a></p>
     </div>
 
     <div class="card">
@@ -960,7 +965,7 @@ async def home():
 async def health():
     return {
         "status": "ok",
-        "version": "0.6.0",
+        "version": "0.8.0",
         "ai_api_configured": bool(API_KEY),
         "model": MODEL
     }

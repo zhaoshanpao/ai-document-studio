@@ -151,8 +151,8 @@ async def create_order(
 
 
 @router.get("/api/orders/{order_no}")
-async def customer_order_status(order_no: str, token: str = "", x_customer_token: str = Header(default="")):
-    supplied = token or x_customer_token
+async def customer_order_status(order_no: str, x_customer_token: str = Header(default="")):
+    supplied = x_customer_token
     if not supplied:
         raise HTTPException(status_code=401, detail="请提供订单查询凭证")
     supplied_hash = hashlib.sha256(supplied.encode("utf-8")).hexdigest()
@@ -170,8 +170,8 @@ async def customer_order_status(order_no: str, token: str = "", x_customer_token
 
 
 @router.get("/api/orders/{order_no}/download")
-async def customer_download_order(order_no: str, token: str = "", x_customer_token: str = Header(default="")):
-    supplied = token or x_customer_token
+async def customer_download_order(order_no: str, x_customer_token: str = Header(default="")):
+    supplied = x_customer_token
     if not supplied:
         raise HTTPException(status_code=401, detail="请提供订单查询凭证")
     supplied_hash = hashlib.sha256(supplied.encode("utf-8")).hexdigest()
