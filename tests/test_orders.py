@@ -112,3 +112,47 @@ def test_rejects_invalid_service_and_negative_cost():
         data={"status": "已完成", "revenue": "10", "api_cost": "-1", "labor_cost": "0"},
     )
     assert bad_update.status_code == 400
+
+
+
+def test_admin_can_generate_and_download_word_draft(monkeypatch):
+    import main
+
+    async def fake_ai(prompt):
+        return "# 测试报告\\n\\n这是用于自动化测试的正文内容。"
+
+    monkeypatch.setattr(main, "ask_ai", fake_ai)
+
+    created = client.post(
+        "/api/orders",
+        data={
+            "customer_name": "生成测试",
+            "contact": "test@example.com",
+            "service_type": "Word文档",
+            "title": "自动化测试报告",
+            "requirements": "生成一份简短测试报告。",
+        },
+    ).json()
+    order_no = created["order_no"]
+    headers = {"X-Admin-Token": "test-admin-token"}
+
+    generated = client.post(
+        f"/api/admin/orders/{order_no}/generate",
+        headers=headers,
+    )
+    assert generated.status_code == 200
+    assert generated.json()["status"] == "待交付"
+
+    downloaded = client.get(
+        f"/api/admin/orders/{order_no}/download",
+        headers=headers,
+    )
+    assert downloaded.status_code == 200
+    assert downloaded.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+    assert downloaded.content[:2] == b"PK"
+
+    listed = client.get("/api/admin/orders", headers=headers).json()
+    item = next(x for x in listed["orders"] if x["order_no"] == order_no)
+    assert item["has_output"] is True
