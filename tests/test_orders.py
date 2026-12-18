@@ -1,5 +1,10 @@
 import os
+import sys
 import tempfile
+from pathlib import Path
+
+# Ensure the repository root is importable when pytest collects this file.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 # Isolate the test database before importing the application.
 _test_dir = tempfile.TemporaryDirectory()
