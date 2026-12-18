@@ -12,10 +12,12 @@ from pptx import Presentation
 from pptx.dml.color import RGBColor as PPTRGBColor
 from pptx.util import Inches, Pt as PPTPt
 from orders import router as orders_router
+from security import PublicRateLimitMiddleware
 
 
-app = FastAPI(title="AI文档工作室", version="0.6.0")
+app = FastAPI(title="AI文档工作室", version="0.8.0")
 app.include_router(orders_router)
+app.add_middleware(PublicRateLimitMiddleware)
 
 API_KEY = os.getenv("AI_API_KEY", "")
 BASE_URL = os.getenv("AI_BASE_URL", "https://api.siliconflow.cn/v1").rstrip("/")
@@ -960,7 +962,7 @@ async def home():
 async def health():
     return {
         "status": "ok",
-        "version": "0.6.0",
+        "version": "0.8.0",
         "ai_api_configured": bool(API_KEY),
         "model": MODEL
     }
