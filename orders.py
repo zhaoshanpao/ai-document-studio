@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Form, Header, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 
 router = APIRouter()
 DB_PATH = os.getenv("ORDERS_DB_PATH", "orders.db")
@@ -40,9 +40,23 @@ def init_db():
                 api_cost REAL NOT NULL DEFAULT 0,
                 labor_cost REAL NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                output_blob BLOB,
+                output_filename TEXT,
+                output_mime TEXT,
+                error_message TEXT
             )
         """)
+        # Safe schema migration for databases created by earlier V0.6 builds.
+        existing = {row["name"] for row in conn.execute("PRAGMA table_info(orders)")}
+        for column, definition in {
+            "output_blob": "BLOB",
+            "output_filename": "TEXT",
+            "output_mime": "TEXT",
+            "error_message": "TEXT"
+        }.items():
+            if column not in existing:
+                conn.execute(f"ALTER TABLE orders ADD COLUMN {column} {definition}")
         conn.commit()
 
 
@@ -61,6 +75,8 @@ def require_admin(token):
 
 def row_to_dict(row):
     item = dict(row)
+    item["has_output"] = bool(item.pop("output_blob", None))
+    item.pop("output_mime", None)
     item["net_profit"] = round(
         float(item["revenue"]) - float(item["api_cost"]) - float(item["labor_cost"]),
         4
@@ -124,6 +140,123 @@ async def list_orders(
             "SELECT * FROM orders ORDER BY id DESC LIMIT 300"
         ).fetchall()
     return {"success": True, "orders": [row_to_dict(row) for row in rows]}
+
+
+@router.post("/api/admin/orders/{order_no}/generate")
+async def generate_order_draft(
+    order_no: str,
+    x_admin_token: str = Header(default="")
+):
+    require_admin(x_admin_token)
+
+    with connect_db() as conn:
+        order = conn.execute(
+            "SELECT * FROM orders WHERE order_no=?", (order_no,)
+        ).fetchone()
+        if not order:
+            raise HTTPException(status_code=404, detail="订单不存在")
+        if order["status"] == "已取消":
+            raise HTTPException(status_code=400, detail="已取消订单不能生成")
+        conn.execute(
+            "UPDATE orders SET status='处理中', error_message=NULL, updated_at=? WHERE order_no=?",
+            (datetime.now(timezone.utc).isoformat(timespec="seconds"), order_no)
+        )
+        conn.commit()
+
+    try:
+        # Lazy import avoids a circular import: main.py mounts this router.
+        from main import ask_ai, generate_docx, generate_pptx
+        from docx import Document
+        from pptx import Presentation
+        from io import BytesIO
+        from urllib.parse import quote
+
+        prompt = f"""
+你是专业的中文数字文档制作人员。请根据客户订单制作可以直接使用的完整初稿。
+服务类型：{order['service_type']}
+文档/演示主题：{order['title']}
+客户具体要求：
+{order['requirements']}
+
+要求：
+1. 直接输出最终内容，不要写创作过程、免责声明或对客户的解释。
+2. 内容结构清晰、逻辑严谨、表达专业。
+3. 不得虚构客户未提供的个人经历、实验数据、调查结果、参考文献或事实。
+4. 缺少真实数据时，用明确的待补充提示，不要编造。
+5. 如果是PPT，按适合演示的结构组织内容，标题简洁、每部分重点明确。
+"""
+        draft = await ask_ai(prompt)
+        if not draft or not draft.strip():
+            raise ValueError("AI未生成有效内容")
+
+        title = order["title"][:100]
+        if order["service_type"] == "PPT制作":
+            generated = await generate_pptx(title=title, content=draft, style="商务风")
+            blob = generated.body
+            mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            filename = title + ".pptx"
+            # Re-open the generated package as a basic integrity check.
+            presentation = Presentation(BytesIO(blob))
+            if len(presentation.slides) < 1:
+                raise ValueError("PPT质检失败：没有有效幻灯片")
+        else:
+            generated = await generate_docx(title=title, content=draft)
+            blob = generated.body
+            mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            filename = title + ".docx"
+            document = Document(BytesIO(blob))
+            if not document.paragraphs and not document.tables:
+                raise ValueError("Word质检失败：文档内容为空")
+
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with connect_db() as conn:
+            conn.execute("""
+                UPDATE orders
+                SET status='待交付', output_blob=?, output_filename=?,
+                    output_mime=?, error_message=NULL, updated_at=?
+                WHERE order_no=?
+            """, (blob, filename, mime, now, order_no))
+            conn.commit()
+
+        return {
+            "success": True,
+            "order_no": order_no,
+            "status": "待交付",
+            "filename": filename,
+            "message": "AI初稿已生成并通过基础文件完整性检查，请人工审核后再交付。API实际成本尚未自动读取，请勿将估算值当作实际成本。"
+        }
+    except Exception as exc:
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with connect_db() as conn:
+            conn.execute(
+                "UPDATE orders SET status='待处理', error_message=?, updated_at=? WHERE order_no=?",
+                (str(exc)[:500], now, order_no)
+            )
+            conn.commit()
+        raise HTTPException(status_code=502, detail="自动生成失败，订单已退回待处理状态，请检查AI服务配置后重试。")
+
+
+@router.get("/api/admin/orders/{order_no}/download")
+async def download_order_draft(
+    order_no: str,
+    x_admin_token: str = Header(default="")
+):
+    require_admin(x_admin_token)
+    with connect_db() as conn:
+        row = conn.execute(
+            "SELECT output_blob, output_filename, output_mime FROM orders WHERE order_no=?",
+            (order_no,)
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="订单不存在")
+    if not row["output_blob"]:
+        raise HTTPException(status_code=404, detail="该订单尚无生成文件")
+    filename = row["output_filename"] or "订单初稿.docx"
+    return Response(
+        content=row["output_blob"],
+        media_type=row["output_mime"] or "application/octet-stream",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"}
+    )
 
 
 @router.post("/api/admin/orders/{order_no}/update")
@@ -203,9 +336,27 @@ async function loadOrders(){
   <td><input id="a-${esc(o.order_no)}" type="number" min="0" step="0.0001" value="${o.api_cost}" style="width:75px"></td>
   <td><input id="l-${esc(o.order_no)}" type="number" min="0" step="0.01" value="${o.labor_cost}" style="width:75px"></td>
   <td>${Number(o.net_profit).toFixed(2)}</td>
-  <td><button onclick="saveOrder('${esc(o.order_no)}')">保存</button></td></tr>`).join('')||'<tr><td colspan="9">目前还没有订单</td></tr>';
+  <td><button onclick="saveOrder('${esc(o.order_no)}')">保存</button>
+  <button onclick="generateDraft('${esc(o.order_no)}')">AI生成初稿</button>
+  ${o.has_output ? '<button onclick="downloadDraft(\''+esc(o.order_no)+'\')">下载初稿</button>' : ''}</td></tr>`).join('')||'<tr><td colspan="9">目前还没有订单</td></tr>';
   msg.textContent='已加载 '+d.orders.length+' 条订单。';
  }catch(e){msg.textContent='失败：'+e.message;}
+}
+async function generateDraft(no){
+ const token=document.getElementById('token').value;
+ const msg=document.getElementById('msg');msg.textContent='AI正在制作订单 '+no+'，请稍候…';
+ try{
+  const r=await fetch('/api/admin/orders/'+encodeURIComponent(no)+'/generate',{method:'POST',headers:{'X-Admin-Token':token}});
+  const d=await r.json();if(!r.ok)throw new Error(d.detail||'生成失败');
+  msg.textContent=d.message;loadOrders();
+ }catch(e){msg.textContent='生成失败：'+e.message;loadOrders();}
+}
+async function downloadDraft(no){
+ const token=document.getElementById('token').value;
+ const r=await fetch('/api/admin/orders/'+encodeURIComponent(no)+'/download',{headers:{'X-Admin-Token':token}});
+ if(!r.ok){const d=await r.json();document.getElementById('msg').textContent=d.detail||'下载失败';return;}
+ const blob=await r.blob(), url=URL.createObjectURL(blob), a=document.createElement('a');
+ a.href=url;a.download=no+'-draft';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
 }
 async function saveOrder(no){
  const token=document.getElementById('token').value, f=new FormData();
