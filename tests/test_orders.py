@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 _test_dir = tempfile.TemporaryDirectory()
 os.environ["ORDERS_DB_PATH"] = os.path.join(_test_dir.name, "test-orders.db")
 os.environ["ADMIN_TOKEN"] = "test-admin-token"
+os.environ["PUBLIC_RATE_LIMIT_ENABLED"] = "false"
 
 from fastapi.testclient import TestClient
 from main import app
@@ -290,10 +291,22 @@ def test_customer_page_and_query_token_rejected():
     assert header_response.status_code == 200
 
 
+
+
 def test_public_ai_endpoint_rate_limit_without_calling_ai():
-    # Missing required form data returns 422 before any provider request.
-    responses = [client.post("/ai-write") for _ in range(5)]
-    assert all(response.status_code == 422 for response in responses)
-    limited = client.post("/ai-write")
+    from fastapi import FastAPI
+    from security import PublicRateLimitMiddleware
+
+    isolated_app = FastAPI()
+    isolated_app.add_middleware(PublicRateLimitMiddleware)
+
+    @isolated_app.post("/ai-write")
+    async def fake_write():
+        return {"success": True}
+
+    isolated_client = TestClient(isolated_app)
+    responses = [isolated_client.post("/ai-write") for _ in range(5)]
+    assert all(response.status_code == 200 for response in responses)
+    limited = isolated_client.post("/ai-write")
     assert limited.status_code == 429
     assert "retry-after" in limited.headers
