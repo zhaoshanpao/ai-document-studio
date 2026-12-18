@@ -21,7 +21,7 @@ def test_health_reports_v060():
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
-    assert response.json()["version"] == "0.6.0"
+    assert response.json()["version"] == "0.8.0"
 
 
 def test_customer_can_submit_order():
@@ -225,14 +225,14 @@ def test_customer_token_status_and_delivery_gate():
 
     unauthorized = client.get(f"/api/orders/{order_no}")
     assert unauthorized.status_code == 401
-    wrong = client.get(f"/api/orders/{order_no}", params={"token": "wrong-token"})
+    wrong = client.get(f"/api/orders/{order_no}", headers={"X-Customer-Token": "wrong-token"})
     assert wrong.status_code == 404
 
-    status = client.get(f"/api/orders/{order_no}", params={"token": token})
+    status = client.get(f"/api/orders/{order_no}", headers={"X-Customer-Token": token})
     assert status.status_code == 200
     assert status.json()["delivery_available"] is False
 
-    blocked = client.get(f"/api/orders/{order_no}/download", params={"token": token})
+    blocked = client.get(f"/api/orders/{order_no}/download", headers={"X-Customer-Token": token})
     assert blocked.status_code == 409
 
     # Only an administrator can mark the order complete; delivery then becomes available.
@@ -244,7 +244,7 @@ def test_customer_token_status_and_delivery_gate():
     )
     assert admin_update.status_code == 200
     # No output file exists yet, so completion alone must not create a downloadable file.
-    status_after = client.get(f"/api/orders/{order_no}", params={"token": token})
+    status_after = client.get(f"/api/orders/{order_no}", headers={"X-Customer-Token": token})
     assert status_after.status_code == 200
     assert status_after.json()["delivery_available"] is False
 
@@ -258,8 +258,33 @@ def test_customer_token_status_and_delivery_gate():
              order_no),
         )
         conn.commit()
-    ready = client.get(f"/api/orders/{order_no}", params={"token": token})
+    ready = client.get(f"/api/orders/{order_no}", headers={"X-Customer-Token": token})
     assert ready.json()["delivery_available"] is True
-    delivered = client.get(f"/api/orders/{order_no}/download", params={"token": token})
+    delivered = client.get(f"/api/orders/{order_no}/download", headers={"X-Customer-Token": token})
     assert delivered.status_code == 200
     assert delivered.content == b"PK-test-file"
+
+
+def test_customer_page_and_query_token_rejected():
+    page = client.get("/order-status")
+    assert page.status_code == 200
+    assert "X-Customer-Token" in page.text
+    created = client.post(
+        "/api/orders",
+        data={
+            "customer_name": "安全测试",
+            "contact": "safe@example.com",
+            "service_type": "Word文档",
+            "title": "凭证传输测试",
+            "requirements": "验证凭证不能通过URL传输。",
+        },
+    ).json()
+    order_no = created["order_no"]
+    token = created["customer_token"]
+    # Query-string credentials are intentionally unsupported in V0.8.
+    response = client.get(f"/api/orders/{order_no}", params={"token": token})
+    assert response.status_code == 401
+    header_response = client.get(
+        f"/api/orders/{order_no}", headers={"X-Customer-Token": token}
+    )
+    assert header_response.status_code == 200
