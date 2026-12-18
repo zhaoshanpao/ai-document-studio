@@ -93,12 +93,12 @@ def row_to_dict(row):
 
 @router.post("/api/orders")
 async def create_order(
+    request: Request,
     customer_name: str = Form(...),
     contact: str = Form(...),
     service_type: str = Form(...),
     title: str = Form(...),
-    requirements: str = Form(...),
-    request: Request = None
+    requirements: str = Form(...)
 ):
     now_epoch = time.time()
     client_ip = request.client.host if request and request.client else "unknown"
