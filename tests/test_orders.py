@@ -206,3 +206,60 @@ def test_admin_can_generate_ppt_draft(monkeypatch):
     assert downloaded.status_code == 200
     assert downloaded.content[:2] == b"PK"
     assert "presentation" in downloaded.headers["content-type"]
+
+
+def test_customer_token_status_and_delivery_gate():
+    created = client.post(
+        "/api/orders",
+        data={
+            "customer_name": "客户查询测试",
+            "contact": "test@example.com",
+            "service_type": "Word文档",
+            "title": "交付权限测试",
+            "requirements": "验证客户凭证与交付权限。",
+        },
+    ).json()
+    order_no = created["order_no"]
+    token = created["customer_token"]
+    assert len(token) >= 40
+
+    unauthorized = client.get(f"/api/orders/{order_no}")
+    assert unauthorized.status_code == 401
+    wrong = client.get(f"/api/orders/{order_no}", params={"token": "wrong-token"})
+    assert wrong.status_code == 404
+
+    status = client.get(f"/api/orders/{order_no}", params={"token": token})
+    assert status.status_code == 200
+    assert status.json()["delivery_available"] is False
+
+    blocked = client.get(f"/api/orders/{order_no}/download", params={"token": token})
+    assert blocked.status_code == 409
+
+    # Only an administrator can mark the order complete; delivery then becomes available.
+    headers = {"X-Admin-Token": "test-admin-token"}
+    admin_update = client.post(
+        f"/api/admin/orders/{order_no}/update",
+        headers=headers,
+        data={"status": "已完成", "revenue": "19.9", "api_cost": "0.01", "labor_cost": "1"},
+    )
+    assert admin_update.status_code == 200
+    # No output file exists yet, so completion alone must not create a downloadable file.
+    status_after = client.get(f"/api/orders/{order_no}", params={"token": token})
+    assert status_after.status_code == 200
+    assert status_after.json()["delivery_available"] is False
+
+    # Simulate an approved output artifact to verify the customer download gate.
+    from orders import connect_db
+    with connect_db() as conn:
+        conn.execute(
+            "UPDATE orders SET output_blob=?, output_filename=?, output_mime=? WHERE order_no=?",
+            (b"PK-test-file", "approved.docx",
+             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+             order_no),
+        )
+        conn.commit()
+    ready = client.get(f"/api/orders/{order_no}", params={"token": token})
+    assert ready.json()["delivery_available"] is True
+    delivered = client.get(f"/api/orders/{order_no}/download", params={"token": token})
+    assert delivered.status_code == 200
+    assert delivered.content == b"PK-test-file"

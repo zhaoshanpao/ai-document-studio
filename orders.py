@@ -1,11 +1,13 @@
 import os
 import sqlite3
 import secrets
+import hashlib
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import APIRouter, Form, Header, HTTPException
+from fastapi import APIRouter, Form, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 
 router = APIRouter()
@@ -13,6 +15,9 @@ DB_PATH = os.getenv("ORDERS_DB_PATH", "orders.db")
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
 
 STATUSES = {"待处理", "处理中", "待交付", "已完成", "已取消"}
+_RATE_BUCKETS = {}
+_RATE_WINDOW_SECONDS = 600
+_RATE_LIMIT = 8
 SERVICES = {"Word文档", "PPT制作", "文档排版", "其他需求"}
 
 
@@ -54,7 +59,8 @@ def init_db():
             "output_blob": "BLOB",
             "output_filename": "TEXT",
             "output_mime": "TEXT",
-            "error_message": "TEXT"
+            "error_message": "TEXT",
+            "customer_token_hash": "TEXT"
         }.items():
             if column not in existing:
                 conn.execute(f"ALTER TABLE orders ADD COLUMN {column} {definition}")
@@ -87,12 +93,21 @@ def row_to_dict(row):
 
 @router.post("/api/orders")
 async def create_order(
+    request: Request,
     customer_name: str = Form(...),
     contact: str = Form(...),
     service_type: str = Form(...),
     title: str = Form(...),
     requirements: str = Form(...)
 ):
+    now_epoch = time.time()
+    client_ip = request.client.host if request and request.client else "unknown"
+    bucket = [t for t in _RATE_BUCKETS.get(client_ip, []) if now_epoch - t < _RATE_WINDOW_SECONDS]
+    if len(bucket) >= _RATE_LIMIT:
+        raise HTTPException(status_code=429, detail="提交过于频繁，请稍后再试")
+    bucket.append(now_epoch)
+    _RATE_BUCKETS[client_ip] = bucket
+
     customer_name = customer_name.strip()
     contact = contact.strip()
     title = title.strip()
@@ -112,23 +127,66 @@ async def create_order(
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     order_no = "ADS-" + datetime.now().strftime("%Y%m%d") + "-" + secrets.token_hex(3).upper()
 
+    customer_token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(customer_token.encode("utf-8")).hexdigest()
+
     with connect_db() as conn:
         conn.execute("""
             INSERT INTO orders (
                 order_no, customer_name, contact, service_type, title,
-                requirements, status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, '待处理', ?, ?)
+                requirements, status, created_at, updated_at, customer_token_hash
+            ) VALUES (?, ?, ?, ?, ?, ?, '待处理', ?, ?, ?)
         """, (
             order_no, customer_name, contact, service_type, title,
-            requirements, now, now
+            requirements, now, now, token_hash
         ))
         conn.commit()
 
     return {
         "success": True,
         "order_no": order_no,
-        "message": "需求已提交，请保存订单编号以便后续查询。"
+        "customer_token": customer_token,
+        "message": "需求已提交。请同时保存订单编号和查询凭证；查询凭证仅显示这一次，丢失后无法恢复。"
     }
+
+
+@router.get("/api/orders/{order_no}")
+async def customer_order_status(order_no: str, token: str = "", x_customer_token: str = Header(default="")):
+    supplied = token or x_customer_token
+    if not supplied:
+        raise HTTPException(status_code=401, detail="请提供订单查询凭证")
+    supplied_hash = hashlib.sha256(supplied.encode("utf-8")).hexdigest()
+    with connect_db() as conn:
+        row = conn.execute(
+            """SELECT order_no, service_type, title, status, created_at, updated_at,
+                      output_blob, customer_token_hash
+               FROM orders WHERE order_no=?""", (order_no,)
+        ).fetchone()
+    if not row or not row["customer_token_hash"] or not secrets.compare_digest(supplied_hash, row["customer_token_hash"]):
+        raise HTTPException(status_code=404, detail="订单不存在或查询凭证无效")
+    return {"success": True, "order_no": row["order_no"], "service_type": row["service_type"],
+            "title": row["title"], "status": row["status"], "created_at": row["created_at"],
+            "updated_at": row["updated_at"], "delivery_available": row["status"] == "已完成" and bool(row["output_blob"])}
+
+
+@router.get("/api/orders/{order_no}/download")
+async def customer_download_order(order_no: str, token: str = "", x_customer_token: str = Header(default="")):
+    supplied = token or x_customer_token
+    if not supplied:
+        raise HTTPException(status_code=401, detail="请提供订单查询凭证")
+    supplied_hash = hashlib.sha256(supplied.encode("utf-8")).hexdigest()
+    with connect_db() as conn:
+        row = conn.execute(
+            """SELECT status, output_blob, output_filename, output_mime, customer_token_hash
+               FROM orders WHERE order_no=?""", (order_no,)
+        ).fetchone()
+    if not row or not row["customer_token_hash"] or not secrets.compare_digest(supplied_hash, row["customer_token_hash"]):
+        raise HTTPException(status_code=404, detail="订单不存在或查询凭证无效")
+    if row["status"] != "已完成" or not row["output_blob"]:
+        raise HTTPException(status_code=409, detail="订单尚未完成交付")
+    filename = row["output_filename"] or "交付文件.docx"
+    return Response(content=row["output_blob"], media_type=row["output_mime"] or "application/octet-stream",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"})
 
 
 @router.get("/api/admin/orders")
