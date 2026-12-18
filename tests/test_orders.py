@@ -247,3 +247,19 @@ def test_customer_token_status_and_delivery_gate():
     status_after = client.get(f"/api/orders/{order_no}", params={"token": token})
     assert status_after.status_code == 200
     assert status_after.json()["delivery_available"] is False
+
+    # Simulate an approved output artifact to verify the customer download gate.
+    from orders import connect_db
+    with connect_db() as conn:
+        conn.execute(
+            "UPDATE orders SET output_blob=?, output_filename=?, output_mime=? WHERE order_no=?",
+            (b"PK-test-file", "approved.docx",
+             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+             order_no),
+        )
+        conn.commit()
+    ready = client.get(f"/api/orders/{order_no}", params={"token": token})
+    assert ready.json()["delivery_available"] is True
+    delivered = client.get(f"/api/orders/{order_no}/download", params={"token": token})
+    assert delivered.status_code == 200
+    assert delivered.content == b"PK-test-file"
