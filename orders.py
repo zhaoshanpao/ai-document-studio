@@ -460,7 +460,11 @@ async def download_order_draft(
     return Response(
         content=row["output_blob"],
         media_type=row["output_mime"] or "application/octet-stream",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"}
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+            "Cache-Control": "no-store",
+            "Pragma": "no-cache",
+        },
     )
 
 
