@@ -628,6 +628,7 @@ def test_admin_page_exposes_backup_and_metrics_controls():
     assert "downloadBackup()" in page.text
     assert "verifyBackup()" in page.text
     assert "loadMetrics()" in page.text
+    assert "loadAIUsage()" in page.text
 
 
 
@@ -672,3 +673,57 @@ def test_backup_verification_endpoint_has_upload_rate_limit():
     bucket_name, rule = PublicRateLimitMiddleware.rule_for("/api/admin/backup/verify")
     assert bucket_name == "/api/admin/backup/verify"
     assert rule == (2, 600)
+
+
+def test_admin_ai_usage_requires_token_and_reports_token_telemetry():
+    from orders import record_ai_usage
+
+    denied = client.get("/api/admin/ai-usage")
+    assert denied.status_code == 401
+
+    record_ai_usage(
+        provider="api.example.test",
+        model="test-model",
+        status="success",
+        usage={"prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20},
+        duration_ms=321,
+    )
+    record_ai_usage(
+        provider="api.example.test",
+        model="test-model",
+        status="failed",
+        usage=None,
+        duration_ms=100,
+    )
+    response = client.get(
+        "/api/admin/ai-usage",
+        headers={"X-Admin-Token": "test-admin-token"},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["requests_total"] == 2
+    assert data["successful_requests"] == 1
+    assert data["failed_requests"] == 1
+    assert data["prompt_tokens"] == 12
+    assert data["completion_tokens"] == 8
+    assert data["total_tokens"] == 20
+    assert data["missing_usage"] == 1
+    assert data["cost_amount"] is None
+
+
+def test_ai_usage_token_counts_reject_invalid_values():
+    from orders import record_ai_usage
+
+    record_ai_usage(
+        provider="provider",
+        model="model",
+        status="success",
+        usage={"prompt_tokens": -4, "completion_tokens": "bad", "total_tokens": True},
+    )
+    data = client.get(
+        "/api/admin/ai-usage",
+        headers={"X-Admin-Token": "test-admin-token"},
+    ).json()
+    assert data["prompt_tokens"] == 0
+    assert data["completion_tokens"] == 0
+    assert data["total_tokens"] == 0
