@@ -15,6 +15,7 @@ on:
       - main
       - feature/v0.7-customer-delivery
       - fix/v0.8.2-rate-limit-hardening
+      - fix/v0.8.3-ai-cost-guardrails
 
 jobs:
   test:
