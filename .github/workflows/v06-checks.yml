@@ -8,10 +8,12 @@ on:
       - feature/v0.8-production-hardening
       - fix/v0.8.1-order-generation-guard
       - fix/v0.8.2-rate-limit-hardening
+      - fix/v0.8.3-ai-cost-guardrails
   pull_request:
     branches:
       - main
       - feature/v0.7-customer-delivery
+      - fix/v0.8.2-rate-limit-hardening
 
 jobs:
   test:

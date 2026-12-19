@@ -64,10 +64,30 @@ def init_db():
         }.items():
             if column not in existing:
                 conn.execute(f"ALTER TABLE orders ADD COLUMN {column} {definition}")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS order_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                order_no TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                detail TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_order_events_order_no ON order_events(order_no, id)")
         conn.commit()
 
 
 init_db()
+
+
+def record_order_event(order_no, event_type, detail=""):
+    """Append a minimal audit event; never store customer credentials or secrets."""
+    with connect_db() as conn:
+        conn.execute(
+            "INSERT INTO order_events (order_no, event_type, detail, created_at) VALUES (?, ?, ?, ?)",
+            (order_no, event_type, detail[:200], datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        )
+        conn.commit()
 
 
 def require_admin(token):
@@ -142,6 +162,8 @@ async def create_order(
         ))
         conn.commit()
 
+    record_order_event(order_no, "order_created", "客户提交新订单")
+
     return {
         "success": True,
         "order_no": order_no,
@@ -151,7 +173,9 @@ async def create_order(
 
 
 @router.get("/api/orders/{order_no}")
-async def customer_order_status(order_no: str, x_customer_token: str = Header(default="")):
+async def customer_order_status(order_no: str, response: Response, x_customer_token: str = Header(default="")):
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
     supplied = x_customer_token
     if not supplied:
         raise HTTPException(status_code=401, detail="请提供订单查询凭证")
@@ -186,7 +210,7 @@ async def customer_download_order(order_no: str, x_customer_token: str = Header(
         raise HTTPException(status_code=409, detail="订单尚未完成交付")
     filename = row["output_filename"] or "交付文件.docx"
     return Response(content=row["output_blob"], media_type=row["output_mime"] or "application/octet-stream",
-                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"})
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}", "Cache-Control": "no-store", "Pragma": "no-cache"})
 
 
 @router.get("/api/admin/orders")
@@ -199,6 +223,20 @@ async def list_orders(
             "SELECT * FROM orders ORDER BY id DESC LIMIT 300"
         ).fetchall()
     return {"success": True, "orders": [row_to_dict(row) for row in rows]}
+
+
+@router.get("/api/admin/orders/{order_no}/events")
+async def list_order_events(order_no: str, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with connect_db() as conn:
+        exists = conn.execute("SELECT 1 FROM orders WHERE order_no=?", (order_no,)).fetchone()
+        if not exists:
+            raise HTTPException(status_code=404, detail="订单不存在")
+        rows = conn.execute(
+            "SELECT event_type, detail, created_at FROM order_events WHERE order_no=? ORDER BY id ASC",
+            (order_no,)
+        ).fetchall()
+    return {"success": True, "events": [dict(row) for row in rows]}
 
 
 @router.post("/api/admin/orders/{order_no}/generate")
@@ -226,6 +264,8 @@ async def generate_order_draft(
         # The conditional update makes this guard atomic across concurrent requests.
         if cursor.rowcount == 0:
             raise HTTPException(status_code=409, detail="该订单正在生成中，请勿重复触发。")
+
+    record_order_event(order_no, "generation_started", "管理员触发AI初稿生成")
 
     try:
         # Lazy import avoids a circular import: main.py mounts this router.
@@ -282,6 +322,8 @@ async def generate_order_draft(
             """, (blob, filename, mime, now, order_no))
             conn.commit()
 
+        record_order_event(order_no, "generation_ready", "AI初稿生成并通过基础文件完整性检查，等待人工审核")
+
         return {
             "success": True,
             "order_no": order_no,
@@ -297,6 +339,7 @@ async def generate_order_draft(
                 (str(exc)[:500], now, order_no)
             )
             conn.commit()
+        record_order_event(order_no, "generation_failed", "AI初稿生成失败，订单已退回待处理")
         raise HTTPException(status_code=502, detail="自动生成失败，订单已退回待处理状态，请检查AI服务配置后重试。")
 
 
@@ -351,6 +394,7 @@ async def update_order(
         if cursor.rowcount == 0:
             raise HTTPException(status_code=404, detail="订单不存在")
 
+    record_order_event(order_no, "admin_updated", f"管理员将订单状态更新为：{status}")
     return {"success": True, "message": "订单已更新"}
 
 
@@ -402,6 +446,7 @@ async function loadOrders(){
   <td>${Number(o.net_profit).toFixed(2)}</td>
   <td><button onclick="saveOrder('${esc(o.order_no)}')">保存</button>
   <button onclick="generateDraft('${esc(o.order_no)}')">AI生成初稿</button>
+  <button onclick="showEvents('${esc(o.order_no)}')">审计记录</button>
   ${o.has_output ? '<button onclick="downloadDraft(\''+esc(o.order_no)+'\')">下载初稿</button>' : ''}</td></tr>`).join('')||'<tr><td colspan="9">目前还没有订单</td></tr>';
   msg.textContent='已加载 '+d.orders.length+' 条订单。';
  }catch(e){msg.textContent='失败：'+e.message;}
@@ -421,6 +466,18 @@ async function downloadDraft(no){
  if(!r.ok){const d=await r.json();document.getElementById('msg').textContent=d.detail||'下载失败';return;}
  const blob=await r.blob(), url=URL.createObjectURL(blob), a=document.createElement('a');
  a.href=url;a.download=no+'-draft';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+}
+async function showEvents(no){
+ const token=document.getElementById('token').value;
+ const msg=document.getElementById('msg');
+ try{
+  const r=await fetch('/api/admin/orders/'+encodeURIComponent(no)+'/events',{headers:{'X-Admin-Token':token,'Cache-Control':'no-store'}});
+  const d=await r.json();if(!r.ok)throw new Error(d.detail||'读取审计记录失败');
+  const events=d.events||[];
+  msg.textContent=events.length
+   ? '订单 '+no+' 的操作记录：\\n'+events.map(e=>e.created_at+' | '+e.event_type+' | '+e.detail).join('\\n')
+   : '订单 '+no+' 暂无审计记录。';
+ }catch(e){msg.textContent='读取审计记录失败：'+e.message;}
 }
 async function saveOrder(no){
  const token=document.getElementById('token').value, f=new FormData();

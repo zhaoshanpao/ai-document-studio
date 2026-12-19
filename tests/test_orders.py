@@ -22,7 +22,7 @@ def test_health_reports_v060():
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
-    assert response.json()["version"] == "0.8.0"
+    assert response.json()["version"] == "0.8.3"
 
 
 def test_customer_can_submit_order():
@@ -367,3 +367,106 @@ def test_admin_generation_rate_limit_is_shared_across_order_ids(monkeypatch):
     assert second.status_code == 200
     assert blocked.status_code == 429
     assert "retry-after" in blocked.headers
+
+
+def test_rate_limiter_prunes_only_expired_buckets():
+    from collections import deque
+    from fastapi import FastAPI
+    from security import PublicRateLimitMiddleware
+
+    middleware = PublicRateLimitMiddleware(FastAPI())
+    middleware.buckets[("old", "192.0.2.1")] = deque([100.0])
+    middleware.buckets[("recent", "192.0.2.2")] = deque([950.0])
+
+    middleware.prune_stale_buckets(1000.0)
+
+    assert ("old", "192.0.2.1") not in middleware.buckets
+    assert list(middleware.buckets[("recent", "192.0.2.2")]) == [950.0]
+
+
+def test_ai_write_rejects_oversized_input_without_calling_provider():
+    response = client.post(
+        "/ai-write",
+        data={"topic": "主题", "requirements": "要求" * 2001, "length": "1500"},
+    )
+    assert response.status_code == 400
+    assert "2000字" in response.json()["detail"]
+
+
+def test_docx_generation_rejects_oversized_content():
+    response = client.post(
+        "/generate-docx",
+        data={"title": "测试文档", "content": "正文" * 25001},
+    )
+    assert response.status_code == 400
+    assert "50000字" in response.json()["detail"]
+
+
+def test_ppt_generation_rejects_oversized_content_before_ai_call():
+    response = client.post(
+        "/generate-pptx",
+        data={"title": "测试PPT", "content": "内容" * 10001, "style": "科技风"},
+    )
+    assert response.status_code == 400
+    assert "20000字" in response.json()["detail"]
+
+
+def test_order_audit_events_are_admin_only_and_record_lifecycle():
+    created = client.post(
+        "/api/orders",
+        data={
+            "customer_name": "审计测试",
+            "contact": "audit@example.com",
+            "service_type": "Word文档",
+            "title": "审计事件测试",
+            "requirements": "验证订单创建和后台更新事件。",
+        },
+    ).json()
+    order_no = created["order_no"]
+
+    unauthorized = client.get(f"/api/admin/orders/{order_no}/events")
+    assert unauthorized.status_code == 401
+
+    headers = {"X-Admin-Token": "test-admin-token"}
+    updated = client.post(
+        f"/api/admin/orders/{order_no}/update",
+        headers=headers,
+        data={"status": "处理中", "revenue": "0", "api_cost": "0", "labor_cost": "0"},
+    )
+    assert updated.status_code == 200
+
+    events = client.get(f"/api/admin/orders/{order_no}/events", headers=headers)
+    assert events.status_code == 200
+    event_types = [event["event_type"] for event in events.json()["events"]]
+    assert "order_created" in event_types
+    assert "admin_updated" in event_types
+
+
+def test_customer_status_response_is_not_cacheable():
+    created = client.post(
+        "/api/orders",
+        data={
+            "customer_name": "缓存头测试",
+            "contact": "cache@example.com",
+            "service_type": "Word文档",
+            "title": "缓存头",
+            "requirements": "检查订单查询响应头。",
+        },
+    ).json()
+    response = client.get(
+        f"/api/orders/{created['order_no']}",
+        headers={"X-Customer-Token": created["customer_token"]},
+    )
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_ai_environment_limits_are_safely_bounded(monkeypatch):
+    import main
+
+    monkeypatch.setenv("AI_REQUEST_TIMEOUT", "not-a-number")
+    assert main.bounded_int_env("AI_REQUEST_TIMEOUT", 120, 15, 180) == 120
+    monkeypatch.setenv("AI_MAX_CONCURRENT_REQUESTS", "99")
+    assert main.bounded_int_env("AI_MAX_CONCURRENT_REQUESTS", 2, 1, 4) == 4
+    monkeypatch.setenv("AI_MAX_TOKENS", "1")
+    assert main.bounded_int_env("AI_MAX_TOKENS", 6000, 256, 6000) == 256

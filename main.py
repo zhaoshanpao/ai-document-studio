@@ -1,5 +1,6 @@
 import os
 import re
+import asyncio
 import json
 from urllib.parse import quote
 
@@ -16,7 +17,7 @@ from security import PublicRateLimitMiddleware
 from customer_page import router as customer_page_router
 
 
-app = FastAPI(title="AI文档工作室", version="0.8.0")
+app = FastAPI(title="AI文档工作室", version="0.8.3")
 app.include_router(orders_router)
 app.include_router(customer_page_router)
 app.add_middleware(PublicRateLimitMiddleware)
@@ -24,6 +25,20 @@ app.add_middleware(PublicRateLimitMiddleware)
 API_KEY = os.getenv("AI_API_KEY", "")
 BASE_URL = os.getenv("AI_BASE_URL", "https://api.siliconflow.cn/v1").rstrip("/")
 MODEL = os.getenv("AI_MODEL", "XingChenAGI/Xing4.1-Preview")
+def bounded_int_env(name, default, minimum, maximum):
+    try:
+        value = int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        value = default
+    return max(minimum, min(value, maximum))
+
+
+AI_MAX_PROMPT_CHARS = 40000
+AI_MAX_RESPONSE_CHARS = 150000
+AI_REQUEST_TIMEOUT = bounded_int_env("AI_REQUEST_TIMEOUT", 120, 15, 180)
+AI_MAX_TOKENS = bounded_int_env("AI_MAX_TOKENS", 6000, 256, 6000)
+AI_MAX_CONCURRENT_REQUESTS = bounded_int_env("AI_MAX_CONCURRENT_REQUESTS", 2, 1, 4)
+_AI_SEMAPHORE = asyncio.Semaphore(AI_MAX_CONCURRENT_REQUESTS)
 
 
 # -----------------------------
@@ -52,14 +67,16 @@ def file_response(data, filename, media_type):
 async def ask_ai(prompt):
     if not API_KEY:
         raise ValueError("AI_API_KEY尚未配置")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("AI请求内容不能为空")
+    if len(prompt) > AI_MAX_PROMPT_CHARS:
+        raise ValueError("AI请求内容过长，请拆分后重试")
 
     url = f"{BASE_URL}/chat/completions"
-
     headers = {
         "Authorization": f"Bearer {API_KEY}",
         "Content-Type": "application/json"
     }
-
     payload = {
         "model": MODEL,
         "messages": [
@@ -73,37 +90,61 @@ async def ask_ai(prompt):
                     "不要输出无关的解释。"
                 )
             },
-            {
-                "role": "user",
-                "content": prompt
-            }
+            {"role": "user", "content": prompt}
         ],
         "temperature": 0.7,
-        "max_tokens": 6000
+        "max_tokens": AI_MAX_TOKENS
     }
 
-    async with httpx.AsyncClient(timeout=180) as client:
-        response = await client.post(
-            url,
-            headers=headers,
-            json=payload
-        )
+    acquired = False
+    try:
+        await asyncio.wait_for(_AI_SEMAPHORE.acquire(), timeout=30)
+        acquired = True
+        timeout = httpx.Timeout(AI_REQUEST_TIMEOUT, connect=15)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.post(url, headers=headers, json=payload)
+    except asyncio.TimeoutError:
+        raise ValueError("AI服务当前请求较多，请稍后重试")
+    except httpx.TimeoutException:
+        raise ValueError("AI服务响应超时，请稍后重试")
+    except httpx.HTTPError:
+        raise ValueError("暂时无法连接AI服务，请稍后重试")
+    finally:
+        if acquired:
+            _AI_SEMAPHORE.release()
 
     if response.status_code != 200:
         print(
-            f"AI API错误，状态码：{response.status_code}，返回：{response.text[:1000]}",
+            f"AI API错误，状态码：{response.status_code}，返回：{response.text[:500]}",
             flush=True
         )
         raise ValueError("AI服务请求失败")
 
-    result = response.json()
+    if len(response.content) > 2_000_000:
+        raise ValueError("AI服务返回内容过大，已停止处理")
 
     try:
-        return result["choices"][0]["message"]["content"]
-    except (KeyError, IndexError, TypeError):
+        result = response.json()
+        content = result["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError):
         raise ValueError("AI返回内容格式异常，请重新尝试")
+
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("AI未返回有效文本")
+    if len(content) > AI_MAX_RESPONSE_CHARS:
+        raise ValueError("AI返回内容超出长度限制")
+    return content
+
+
 async def plan_ppt(title, content, style):
     """使用AI自动规划PPT页面结构"""
+
+    title = str(title).strip()
+    content = str(content).strip()
+    if not title or len(title) > 200:
+        raise ValueError("PPT标题不能为空且不能超过200字")
+    if not content or len(content) > 20000:
+        raise ValueError("PPT内容不能为空且不能超过20000字")
 
     allowed_styles = ["科技风", "商务风", "学术风", "简约风"]
 
@@ -638,7 +679,7 @@ button:disabled {
         <div id="orderStatus" class="status"></div>
     </div>
 \n    <div class="footer">
-        AI文档工作室 V0.7 开发版
+        AI文档工作室 V0.8.3 开发版
     </div>
 
 </div>
@@ -965,9 +1006,10 @@ async def home():
 async def health():
     return {
         "status": "ok",
-        "version": "0.8.0",
+        "version": "0.8.3",
         "ai_api_configured": bool(API_KEY),
-        "model": MODEL
+        "model": MODEL,
+        "ai_limits": {"max_prompt_chars": AI_MAX_PROMPT_CHARS, "max_tokens": AI_MAX_TOKENS, "max_concurrent_requests": AI_MAX_CONCURRENT_REQUESTS}
     }
 
 
@@ -1147,6 +1189,9 @@ async def generate_docx(
 ):
 
     title = title.strip() or "AI生成文档"
+    content = content.strip()
+    if len(title) > 200 or not content or len(content) > 50000:
+        return JSONResponse(status_code=400, content={"success": False, "detail": "标题最多200字，文档内容需为1至50000字"})
 
     doc = Document()
 
@@ -1199,6 +1244,15 @@ async def generate_pptx(
     style: str = Form("科技风")
 ):
     from io import BytesIO
+
+    title = title.strip()
+    content = content.strip()
+    if not title or len(title) > 200:
+        return JSONResponse(status_code=400, content={"success": False, "detail": "PPT标题不能为空且不能超过200字"})
+    if not content or len(content) > 20000:
+        return JSONResponse(status_code=400, content={"success": False, "detail": "PPT内容不能为空且不能超过20000字"})
+    if style not in {"科技风", "商务风", "学术风", "简约风"}:
+        style = "科技风"
 
     # 1. 调用AI规划PPT
     slides_data = await plan_ppt(title, content, style)

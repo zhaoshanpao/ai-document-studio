@@ -15,9 +15,11 @@ class PublicRateLimitMiddleware:
         "/ai-write": (5, 60),
         "/ai-optimize": (5, 60),
         "/generate-pptx": (3, 60),
+        "/generate-docx": (10, 60),
         "/api/orders": (8, 600),
     }
     ADMIN_GENERATION_LIMIT = (2, 60)
+    MAX_BUCKETS = 5000
 
     def __init__(self, app):
         self.app = app
@@ -29,11 +31,22 @@ class PublicRateLimitMiddleware:
         rule = cls.LIMITS.get(path)
         if rule:
             return path, rule
-        # Use one shared bucket for all order IDs so changing the URL cannot
-        # bypass the admin AI-generation guard.
+        # One shared bucket across all order IDs prevents URL rotation bypass.
         if path.startswith("/api/admin/orders/") and path.endswith("/generate"):
             return "/api/admin/orders/*/generate", cls.ADMIN_GENERATION_LIMIT
         return None, None
+
+    def prune_stale_buckets(self, now):
+        max_window = max(
+            [window for _, window in self.LIMITS.values()]
+            + [self.ADMIN_GENERATION_LIMIT[1]]
+        )
+        for old_key in list(self.buckets):
+            bucket = self.buckets[old_key]
+            while bucket and now - bucket[0] >= max_window:
+                bucket.popleft()
+            if not bucket:
+                self.buckets.pop(old_key, None)
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or not self.enabled or scope.get("method") != "POST":
@@ -70,17 +83,7 @@ class PublicRateLimitMiddleware:
             return
 
         bucket.append(now)
-        # Bound memory by removing entries older than the longest active window.
-        if len(self.buckets) > 5000:
-            max_window = max(
-                [window for _, window in self.LIMITS.values()]
-                + [self.ADMIN_GENERATION_LIMIT[1]]
-            )
-            for old_key in list(self.buckets):
-                old_bucket = self.buckets[old_key]
-                while old_bucket and now - old_bucket[0] >= max_window:
-                    old_bucket.popleft()
-                if not old_bucket:
-                    self.buckets.pop(old_key, None)
+        if len(self.buckets) > self.MAX_BUCKETS:
+            self.prune_stale_buckets(now)
 
         await self.app(scope, receive, send)
