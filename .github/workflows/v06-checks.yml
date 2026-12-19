@@ -9,8 +9,10 @@ on:
       - fix/v0.8.1-order-generation-guard
       - fix/v0.8.2-rate-limit-hardening
       - fix/v0.8.3-ai-cost-guardrails
+      - fix/v0.8.5-order-workflow-quality
       - fix/v0.8.4-admin-backup-export
       - fix/v0.8.5-order-workflow-quality
+      - fix/v0.8.6-backup-verification
   pull_request:
     branches:
       - main
