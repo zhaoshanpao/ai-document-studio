@@ -22,7 +22,7 @@ def test_health_reports_v060():
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
-    assert response.json()["version"] == "0.8.0"
+    assert response.json()["version"] == "0.8.3"
 
 
 def test_customer_can_submit_order():
@@ -367,3 +367,45 @@ def test_admin_generation_rate_limit_is_shared_across_order_ids(monkeypatch):
     assert second.status_code == 200
     assert blocked.status_code == 429
     assert "retry-after" in blocked.headers
+
+
+def test_rate_limiter_prunes_only_expired_buckets():
+    from collections import deque
+    from fastapi import FastAPI
+    from security import PublicRateLimitMiddleware
+
+    middleware = PublicRateLimitMiddleware(FastAPI())
+    middleware.buckets[("old", "192.0.2.1")] = deque([100.0])
+    middleware.buckets[("recent", "192.0.2.2")] = deque([950.0])
+
+    middleware.prune_stale_buckets(1000.0)
+
+    assert ("old", "192.0.2.1") not in middleware.buckets
+    assert list(middleware.buckets[("recent", "192.0.2.2")]) == [950.0]
+
+
+def test_ai_write_rejects_oversized_input_without_calling_provider():
+    response = client.post(
+        "/ai-write",
+        data={"topic": "主题", "requirements": "要求" * 2001, "length": "1500"},
+    )
+    assert response.status_code == 400
+    assert "2000字" in response.json()["detail"]
+
+
+def test_docx_generation_rejects_oversized_content():
+    response = client.post(
+        "/generate-docx",
+        data={"title": "测试文档", "content": "正文" * 25001},
+    )
+    assert response.status_code == 400
+    assert "50000字" in response.json()["detail"]
+
+
+def test_ppt_generation_rejects_oversized_content_before_ai_call():
+    response = client.post(
+        "/generate-pptx",
+        data={"title": "测试PPT", "content": "内容" * 10001, "style": "科技风"},
+    )
+    assert response.status_code == 400
+    assert "20000字" in response.json()["detail"]
