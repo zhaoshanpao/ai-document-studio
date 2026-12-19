@@ -23,7 +23,7 @@ def test_health_reports_v060():
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
-    assert response.json()["version"] == "0.8.5"
+    assert response.json()["version"] == "0.8.6"
 
 
 def test_customer_can_submit_order():
@@ -626,4 +626,49 @@ def test_admin_page_exposes_backup_and_metrics_controls():
     page = client.get("/orders/admin")
     assert page.status_code == 200
     assert "downloadBackup()" in page.text
+    assert "verifyBackup()" in page.text
     assert "loadMetrics()" in page.text
+
+
+
+def test_admin_backup_verification_checks_snapshot_without_restoring():
+    headers = {"X-Admin-Token": "test-admin-token"}
+    snapshot = client.get("/api/admin/backup", headers=headers)
+    assert snapshot.status_code == 200
+
+    unauthorized = client.post(
+        "/api/admin/backup/verify",
+        files={"file": ("backup.sqlite3", snapshot.content, "application/octet-stream")},
+    )
+    assert unauthorized.status_code == 401
+
+    verified = client.post(
+        "/api/admin/backup/verify",
+        headers=headers,
+        files={"file": ("backup.sqlite3", snapshot.content, "application/octet-stream")},
+    )
+    assert verified.status_code == 200
+    data = verified.json()
+    assert data["valid"] is True
+    assert data["integrity_check"] == "ok"
+    assert data["orders_count"] >= 0
+    assert data["order_events_count"] >= 0
+    assert data["restore_performed"] is False
+
+
+def test_admin_backup_verification_rejects_invalid_sqlite():
+    response = client.post(
+        "/api/admin/backup/verify",
+        headers={"X-Admin-Token": "test-admin-token"},
+        files={"file": ("not-a-database.sqlite3", b"not sqlite", "application/octet-stream")},
+    )
+    assert response.status_code == 400
+
+
+
+def test_backup_verification_endpoint_has_upload_rate_limit():
+    from security import PublicRateLimitMiddleware
+
+    bucket_name, rule = PublicRateLimitMiddleware.rule_for("/api/admin/backup/verify")
+    assert bucket_name == "/api/admin/backup/verify"
+    assert rule == (2, 600)

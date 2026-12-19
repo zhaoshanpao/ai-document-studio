@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import quote
 from io import BytesIO
 
-from fastapi import APIRouter, Form, Header, HTTPException, Request
+from fastapi import APIRouter, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from starlette.background import BackgroundTask
 
@@ -168,6 +168,79 @@ async def download_database_backup(x_admin_token: str = Header(default="")):
             os.unlink(backup_path)
         raise
 
+
+
+def backup_verify_max_bytes():
+    try:
+        configured = int(os.getenv("ORDERS_BACKUP_VERIFY_MAX_BYTES", str(100 * 1024 * 1024)))
+    except (TypeError, ValueError):
+        configured = 100 * 1024 * 1024
+    return max(1_048_576, min(configured, 200 * 1024 * 1024))
+
+
+@router.post("/api/admin/backup/verify")
+async def verify_database_backup(
+    file: UploadFile = File(...),
+    x_admin_token: str = Header(default=""),
+):
+    """Validate an uploaded SQLite backup without importing or modifying live data."""
+    require_admin(x_admin_token)
+    fd, backup_path = tempfile.mkstemp(prefix="ai-document-studio-verify-", suffix=".sqlite3")
+    os.close(fd)
+    total = 0
+    try:
+        with open(backup_path, "wb") as target:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > backup_verify_max_bytes():
+                    raise HTTPException(status_code=413, detail="备份文件超过验证大小上限")
+                target.write(chunk)
+        if total == 0:
+            raise HTTPException(status_code=400, detail="备份文件为空")
+
+        uri = Path(backup_path).resolve().as_uri() + "?mode=ro"
+        try:
+            with sqlite3.connect(uri, uri=True, timeout=10) as check:
+                check.execute("PRAGMA query_only=ON")
+                integrity = check.execute("PRAGMA integrity_check").fetchone()[0]
+                if integrity != "ok":
+                    raise HTTPException(status_code=400, detail="SQLite完整性检查未通过")
+                tables = {
+                    row[0] for row in check.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    ).fetchall()
+                }
+                required_tables = {"orders", "order_events"}
+                if not required_tables.issubset(tables):
+                    raise HTTPException(status_code=400, detail="备份缺少必要的订单或审计数据表")
+                order_columns = {
+                    row[1] for row in check.execute("PRAGMA table_info(orders)").fetchall()
+                }
+                required_columns = {"order_no", "customer_name", "status", "created_at"}
+                if not required_columns.issubset(order_columns):
+                    raise HTTPException(status_code=400, detail="订单表结构不完整，无法确认备份兼容性")
+                order_count = check.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
+                event_count = check.execute("SELECT COUNT(*) FROM order_events").fetchone()[0]
+        except sqlite3.DatabaseError as exc:
+            raise HTTPException(status_code=400, detail="文件不是可读取的SQLite数据库备份") from exc
+
+        return {
+            "success": True,
+            "valid": True,
+            "size_bytes": total,
+            "integrity_check": integrity,
+            "orders_count": order_count,
+            "order_events_count": event_count,
+            "restore_performed": False,
+            "message": "备份结构与完整性检查通过；本接口只验证，不会覆盖或导入当前数据库。",
+        }
+    finally:
+        await file.close()
+        if os.path.exists(backup_path):
+            os.unlink(backup_path)
 
 def require_admin(token):
     if not ADMIN_TOKEN:
@@ -566,6 +639,8 @@ small{color:#64748b}.scroll{overflow-x:auto}.message{margin:10px 0;color:#2563eb
 <label>后台口令 <input id="token" type="password" autocomplete="current-password" placeholder="输入Render中设置的ADMIN_TOKEN"></label>
 <button onclick="loadOrders()">登录并刷新订单</button>
 <button onclick="downloadBackup()">下载数据库备份</button>
+<label>验证已有备份 <input id="backupFile" type="file" accept=".sqlite,.sqlite3,.db,application/octet-stream"></label>
+<button onclick="verifyBackup()">验证备份完整性</button>
 <div id="msg" class="message">订单后台仅供管理员使用。</div>
 </div>
 <div class="panel"><h2>经营概览</h2><div id="metrics">登录后显示统计数据。金额仅统计后台手动录入值。</div><button onclick="loadMetrics()">刷新经营数据</button></div>
@@ -600,6 +675,19 @@ async function downloadBackup(){
   document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
   msg.textContent='备份已下载。请加密保存，不要上传到公开网盘或Git仓库。';
  }catch(e){msg.textContent='备份失败：'+e.message;}
+}
+async function verifyBackup(){
+ const token=document.getElementById('token').value;
+ const input=document.getElementById('backupFile');
+ const msg=document.getElementById('msg');
+ if(!input.files||!input.files[0]){msg.textContent='请先选择本地SQLite备份文件。';return;}
+ const form=new FormData();form.append('file',input.files[0]);
+ msg.textContent='正在验证备份，请稍候…';
+ try{
+  const r=await fetch('/api/admin/backup/verify',{method:'POST',headers:{'X-Admin-Token':token},body:form});
+  const d=await r.json();if(!r.ok)throw new Error(d.detail||'验证失败');
+  msg.textContent='验证通过：'+d.orders_count+'条订单、'+d.order_events_count+'条审计事件；完整性检查='+d.integrity_check+'。仅验证，未执行恢复。';
+ }catch(e){msg.textContent='备份验证失败：'+e.message;}
 }
 async function loadOrders(){
  const token=document.getElementById('token').value;
