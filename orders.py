@@ -162,6 +162,8 @@ async def create_order(
         ))
         conn.commit()
 
+    record_order_event(order_no, "order_created", "客户提交新订单")
+
     return {
         "success": True,
         "order_no": order_no,
@@ -171,7 +173,9 @@ async def create_order(
 
 
 @router.get("/api/orders/{order_no}")
-async def customer_order_status(order_no: str, x_customer_token: str = Header(default="")):
+async def customer_order_status(order_no: str, response: Response, x_customer_token: str = Header(default="")):
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
     supplied = x_customer_token
     if not supplied:
         raise HTTPException(status_code=401, detail="请提供订单查询凭证")
@@ -221,6 +225,20 @@ async def list_orders(
     return {"success": True, "orders": [row_to_dict(row) for row in rows]}
 
 
+@router.get("/api/admin/orders/{order_no}/events")
+async def list_order_events(order_no: str, x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with connect_db() as conn:
+        exists = conn.execute("SELECT 1 FROM orders WHERE order_no=?", (order_no,)).fetchone()
+        if not exists:
+            raise HTTPException(status_code=404, detail="订单不存在")
+        rows = conn.execute(
+            "SELECT event_type, detail, created_at FROM order_events WHERE order_no=? ORDER BY id ASC",
+            (order_no,)
+        ).fetchall()
+    return {"success": True, "events": [dict(row) for row in rows]}
+
+
 @router.post("/api/admin/orders/{order_no}/generate")
 async def generate_order_draft(
     order_no: str,
@@ -246,6 +264,8 @@ async def generate_order_draft(
         # The conditional update makes this guard atomic across concurrent requests.
         if cursor.rowcount == 0:
             raise HTTPException(status_code=409, detail="该订单正在生成中，请勿重复触发。")
+
+    record_order_event(order_no, "generation_started", "管理员触发AI初稿生成")
 
     try:
         # Lazy import avoids a circular import: main.py mounts this router.
@@ -302,6 +322,8 @@ async def generate_order_draft(
             """, (blob, filename, mime, now, order_no))
             conn.commit()
 
+        record_order_event(order_no, "generation_ready", "AI初稿生成并通过基础文件完整性检查，等待人工审核")
+
         return {
             "success": True,
             "order_no": order_no,
@@ -317,6 +339,7 @@ async def generate_order_draft(
                 (str(exc)[:500], now, order_no)
             )
             conn.commit()
+        record_order_event(order_no, "generation_failed", "AI初稿生成失败，订单已退回待处理")
         raise HTTPException(status_code=502, detail="自动生成失败，订单已退回待处理状态，请检查AI服务配置后重试。")
 
 
@@ -371,6 +394,7 @@ async def update_order(
         if cursor.rowcount == 0:
             raise HTTPException(status_code=404, detail="订单不存在")
 
+    record_order_event(order_no, "admin_updated", f"管理员将订单状态更新为：{status}")
     return {"success": True, "message": "订单已更新"}
 
 
