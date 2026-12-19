@@ -22,7 +22,7 @@ def test_health_reports_v060():
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
-    assert response.json()["version"] == "0.8.3"
+    assert response.json()["version"] == "0.8.4"
 
 
 def test_customer_can_submit_order():
@@ -470,3 +470,32 @@ def test_ai_environment_limits_are_safely_bounded(monkeypatch):
     assert main.bounded_int_env("AI_MAX_CONCURRENT_REQUESTS", 2, 1, 4) == 4
     monkeypatch.setenv("AI_MAX_TOKENS", "1")
     assert main.bounded_int_env("AI_MAX_TOKENS", 6000, 256, 6000) == 256
+
+
+
+def test_admin_database_backup_is_authenticated_and_valid_sqlite():
+    unauthorized = client.get("/api/admin/backup")
+    assert unauthorized.status_code == 401
+
+    response = client.get(
+        "/api/admin/backup",
+        headers={"X-Admin-Token": "test-admin-token"},
+    )
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["content-type"] == "application/vnd.sqlite3"
+
+    import sqlite3
+    snapshot = sqlite3.connect(":memory:")
+    snapshot.deserialize(response.content)
+    tables = {
+        row[0]
+        for row in snapshot.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )
+    }
+    assert "orders" in tables
+    assert "order_events" in tables
+    integrity = snapshot.execute("PRAGMA integrity_check").fetchone()[0]
+    assert integrity == "ok"
+    snapshot.close()
