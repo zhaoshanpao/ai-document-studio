@@ -732,7 +732,7 @@ small{color:#64748b}.scroll{overflow-x:auto}.message{margin:10px 0;color:#2563eb
 <div id="msg" class="message">订单后台仅供管理员使用。</div>
 </div>
 <div class="panel"><h2>经营概览</h2><div id="metrics">登录后显示统计数据。金额仅统计后台手动录入值。</div><button onclick="loadMetrics()">刷新经营数据</button></div>
-<div class="panel"><h2>AI用量统计</h2><div id="aiUsage">登录后显示Token用量。</div><button onclick="loadAIUsage()">刷新AI用量</button></div>
+<div class="panel"><h2>AI用量统计</h2><div id="aiUsage">登录后显示Token用量。</div><button onclick="loadAIUsage()">刷新AI用量</button><div class="scroll"><table><thead><tr><th>时间</th><th>服务商</th><th>模型</th><th>状态</th><th>Prompt</th><th>Completion</th><th>总Token</th><th>耗时</th></tr></thead><tbody id="aiUsageRecent"><tr><td colspan="8">暂无记录</td></tr></tbody></table></div></div>
 <div class="panel"><div class="scroll"><table>
 <thead><tr><th>订单编号/时间</th><th>客户/联系方式</th><th>服务与需求</th><th>状态</th><th>收入</th><th>API成本</th><th>人工成本</th><th>净收益</th><th>操作</th></tr></thead>
 <tbody id="rows"><tr><td colspan="9">请先登录</td></tr></tbody>
@@ -762,6 +762,7 @@ async function loadAIUsage(){
   box.textContent='调用 '+d.requests_total+' 次（成功 '+d.successful_requests+' / 失败 '+d.failed_requests+'）'
    +' | Prompt Tokens '+d.prompt_tokens+' | Completion Tokens '+d.completion_tokens
    +' | 总 Tokens '+d.total_tokens+' | 未返回用量 '+d.missing_usage+' 次。'+d.cost_note;
+  document.getElementById('aiUsageRecent').innerHTML=(d.recent||[]).map(x=>'<tr><td>'+esc(x.created_at)+'</td><td>'+esc(x.provider)+'</td><td>'+esc(x.model)+'</td><td>'+esc(x.status)+'</td><td>'+esc(x.prompt_tokens??'—')+'</td><td>'+esc(x.completion_tokens??'—')+'</td><td>'+esc(x.total_tokens??'—')+'</td><td>'+esc(x.duration_ms)+' ms</td></tr>').join('')||'<tr><td colspan="8">暂无记录</td></tr>';
  }catch(e){box.textContent='AI用量读取失败：'+e.message;}
 }
 async function downloadBackup(){
