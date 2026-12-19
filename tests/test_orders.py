@@ -727,3 +727,90 @@ def test_ai_usage_token_counts_reject_invalid_values():
     assert after["completion_tokens"] == before["completion_tokens"]
     assert after["total_tokens"] == before["total_tokens"]
     assert after["missing_usage"] == before["missing_usage"] + 1
+
+
+def test_ask_ai_records_provider_usage_without_storing_prompt(monkeypatch):
+    import asyncio
+    import main
+
+    class FakeResponse:
+        status_code = 200
+        content = b'{"ok":true}'
+
+        def json(self):
+            return {
+                "choices": [{"message": {"content": "生成结果"}}],
+                "usage": {"prompt_tokens": 31, "completion_tokens": 17, "total_tokens": 48},
+            }
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, *args, **kwargs):
+            return FakeResponse()
+
+    monkeypatch.setattr(main, "API_KEY", "test-only-key")
+    monkeypatch.setattr(main, "BASE_URL", "https://api.example.test/v1")
+    monkeypatch.setattr(main, "MODEL", "test-model")
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
+
+    result = asyncio.run(main.ask_ai("DO_NOT_STORE_THIS_PROMPT"))
+    assert result == "生成结果"
+
+    data = client.get(
+        "/api/admin/ai-usage",
+        headers={"X-Admin-Token": "test-admin-token"},
+    ).json()
+    event = data["recent"][0]
+    assert event["provider"] == "api.example.test"
+    assert event["model"] == "test-model"
+    assert event["prompt_tokens"] == 31
+    assert event["completion_tokens"] == 17
+    assert event["total_tokens"] == 48
+    assert "DO_NOT_STORE_THIS_PROMPT" not in str(event)
+
+
+def test_ask_ai_records_failure_without_provider_usage(monkeypatch):
+    import asyncio
+    import main
+
+    class FakeResponse:
+        status_code = 503
+        content = b'{"error":"unavailable"}'
+        text = '{"error":"unavailable"}'
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, *args, **kwargs):
+            return FakeResponse()
+
+    monkeypatch.setattr(main, "API_KEY", "test-only-key")
+    monkeypatch.setattr(main, "BASE_URL", "https://api.example.test/v1")
+    monkeypatch.setattr(main, "MODEL", "test-model")
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
+
+    with pytest.raises(ValueError, match="AI服务请求失败"):
+        asyncio.run(main.ask_ai("test prompt"))
+
+    data = client.get(
+        "/api/admin/ai-usage",
+        headers={"X-Admin-Token": "test-admin-token"},
+    ).json()
+    event = data["recent"][0]
+    assert event["status"] == "failed"
+    assert event["usage_source"] == "missing"
