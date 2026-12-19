@@ -663,3 +663,12 @@ def test_admin_backup_verification_rejects_invalid_sqlite():
         files={"file": ("not-a-database.sqlite3", b"not sqlite", "application/octet-stream")},
     )
     assert response.status_code == 400
+
+
+
+def test_backup_verification_endpoint_has_upload_rate_limit():
+    from security import PublicRateLimitMiddleware
+
+    bucket_name, rule = PublicRateLimitMiddleware.rule_for("/api/admin/backup/verify")
+    assert bucket_name == "/api/admin/backup/verify"
+    assert rule == (2, 600)
