@@ -6,6 +6,7 @@ on:
       - feature/v0.6-order-center
       - feature/v0.7-customer-delivery
       - feature/v0.8-production-hardening
+      - fix/v0.8.1-order-generation-guard
   pull_request:
     branches:
       - main
