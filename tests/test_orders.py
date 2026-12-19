@@ -409,3 +409,53 @@ def test_ppt_generation_rejects_oversized_content_before_ai_call():
     )
     assert response.status_code == 400
     assert "20000字" in response.json()["detail"]
+
+
+def test_order_audit_events_are_admin_only_and_record_lifecycle():
+    created = client.post(
+        "/api/orders",
+        data={
+            "customer_name": "审计测试",
+            "contact": "audit@example.com",
+            "service_type": "Word文档",
+            "title": "审计事件测试",
+            "requirements": "验证订单创建和后台更新事件。",
+        },
+    ).json()
+    order_no = created["order_no"]
+
+    unauthorized = client.get(f"/api/admin/orders/{order_no}/events")
+    assert unauthorized.status_code == 401
+
+    headers = {"X-Admin-Token": "test-admin-token"}
+    updated = client.post(
+        f"/api/admin/orders/{order_no}/update",
+        headers=headers,
+        data={"status": "处理中", "revenue": "0", "api_cost": "0", "labor_cost": "0"},
+    )
+    assert updated.status_code == 200
+
+    events = client.get(f"/api/admin/orders/{order_no}/events", headers=headers)
+    assert events.status_code == 200
+    event_types = [event["event_type"] for event in events.json()["events"]]
+    assert "order_created" in event_types
+    assert "admin_updated" in event_types
+
+
+def test_customer_status_response_is_not_cacheable():
+    created = client.post(
+        "/api/orders",
+        data={
+            "customer_name": "缓存头测试",
+            "contact": "cache@example.com",
+            "service_type": "Word文档",
+            "title": "缓存头",
+            "requirements": "检查订单查询响应头。",
+        },
+    ).json()
+    response = client.get(
+        f"/api/orders/{created['order_no']}",
+        headers={"X-Customer-Token": created["customer_token"]},
+    )
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
