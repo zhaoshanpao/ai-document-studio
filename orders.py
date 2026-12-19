@@ -210,7 +210,7 @@ async def customer_download_order(order_no: str, x_customer_token: str = Header(
         raise HTTPException(status_code=409, detail="订单尚未完成交付")
     filename = row["output_filename"] or "交付文件.docx"
     return Response(content=row["output_blob"], media_type=row["output_mime"] or "application/octet-stream",
-                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"})
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}", "Cache-Control": "no-store", "Pragma": "no-cache"})
 
 
 @router.get("/api/admin/orders")
