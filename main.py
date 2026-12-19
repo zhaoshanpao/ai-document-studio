@@ -17,7 +17,7 @@ from security import PublicRateLimitMiddleware
 from customer_page import router as customer_page_router
 
 
-app = FastAPI(title="AI文档工作室", version="0.8.0")
+app = FastAPI(title="AI文档工作室", version="0.8.3")
 app.include_router(orders_router)
 app.include_router(customer_page_router)
 app.add_middleware(PublicRateLimitMiddleware)
@@ -130,6 +130,13 @@ async def ask_ai(prompt):
 
 async def plan_ppt(title, content, style):
     """使用AI自动规划PPT页面结构"""
+
+    title = str(title).strip()
+    content = str(content).strip()
+    if not title or len(title) > 200:
+        raise ValueError("PPT标题不能为空且不能超过200字")
+    if not content or len(content) > 20000:
+        raise ValueError("PPT内容不能为空且不能超过20000字")
 
     allowed_styles = ["科技风", "商务风", "学术风", "简约风"]
 
@@ -991,9 +998,10 @@ async def home():
 async def health():
     return {
         "status": "ok",
-        "version": "0.8.0",
+        "version": "0.8.3",
         "ai_api_configured": bool(API_KEY),
-        "model": MODEL
+        "model": MODEL,
+        "ai_limits": {"max_prompt_chars": AI_MAX_PROMPT_CHARS, "max_tokens": AI_MAX_TOKENS, "max_concurrent_requests": AI_MAX_CONCURRENT_REQUESTS}
     }
 
 
@@ -1173,6 +1181,9 @@ async def generate_docx(
 ):
 
     title = title.strip() or "AI生成文档"
+    content = content.strip()
+    if len(title) > 200 or not content or len(content) > 50000:
+        return JSONResponse(status_code=400, content={"success": False, "detail": "标题最多200字，文档内容需为1至50000字"})
 
     doc = Document()
 
@@ -1225,6 +1236,15 @@ async def generate_pptx(
     style: str = Form("科技风")
 ):
     from io import BytesIO
+
+    title = title.strip()
+    content = content.strip()
+    if not title or len(title) > 200:
+        return JSONResponse(status_code=400, content={"success": False, "detail": "PPT标题不能为空且不能超过200字"})
+    if not content or len(content) > 20000:
+        return JSONResponse(status_code=400, content={"success": False, "detail": "PPT内容不能为空且不能超过20000字"})
+    if style not in {"科技风", "商务风", "学术风", "简约风"}:
+        style = "科技风"
 
     # 1. 调用AI规划PPT
     slides_data = await plan_ppt(title, content, style)
