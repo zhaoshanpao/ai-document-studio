@@ -3,12 +3,14 @@ import sqlite3
 import secrets
 import hashlib
 import time
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import APIRouter, Form, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
+from starlette.background import BackgroundTask
 
 router = APIRouter()
 DB_PATH = os.getenv("ORDERS_DB_PATH", "orders.db")
@@ -88,6 +90,49 @@ def record_order_event(order_no, event_type, detail=""):
             (order_no, event_type, detail[:200], datetime.now(timezone.utc).isoformat(timespec="seconds"))
         )
         conn.commit()
+
+
+def backup_max_bytes():
+    try:
+        configured = int(os.getenv("ORDERS_BACKUP_MAX_BYTES", "26214400"))
+    except (TypeError, ValueError):
+        configured = 26214400
+    return max(1_048_576, min(configured, 104_857_600))
+
+
+@router.get("/api/admin/backup")
+async def download_database_backup(x_admin_token: str = Header(default="")):
+    """Create a consistent SQLite snapshot for an authenticated administrator."""
+    require_admin(x_admin_token)
+    fd, backup_path = tempfile.mkstemp(prefix="ai-document-studio-", suffix=".sqlite3")
+    os.close(fd)
+    try:
+        with connect_db() as source:
+            target = sqlite3.connect(backup_path, timeout=20)
+            try:
+                source.backup(target)
+            finally:
+                target.close()
+
+        size = os.path.getsize(backup_path)
+        if size > backup_max_bytes():
+            raise HTTPException(
+                status_code=413,
+                detail="数据库备份超过当前下载上限，请先调整备份策略或拆分归档。",
+            )
+
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        return FileResponse(
+            backup_path,
+            media_type="application/vnd.sqlite3",
+            filename=f"ai-document-studio-backup-{stamp}.sqlite3",
+            headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+            background=BackgroundTask(os.unlink, backup_path),
+        )
+    except Exception:
+        if os.path.exists(backup_path):
+            os.unlink(backup_path)
+        raise
 
 
 def require_admin(token):
