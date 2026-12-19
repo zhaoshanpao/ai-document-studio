@@ -2,11 +2,14 @@ import os
 import sqlite3
 import secrets
 import hashlib
+import math
+import zipfile
 import time
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
+from io import BytesIO
 
 from fastapi import APIRouter, Form, Header, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
@@ -21,6 +24,37 @@ _RATE_BUCKETS = {}
 _RATE_WINDOW_SECONDS = 600
 _RATE_LIMIT = 8
 SERVICES = {"Word文档", "PPT制作", "文档排版", "其他需求"}
+
+
+def max_order_output_bytes():
+    try:
+        configured = int(os.getenv('ORDER_OUTPUT_MAX_BYTES', str(20 * 1024 * 1024)))
+    except (TypeError, ValueError):
+        configured = 20 * 1024 * 1024
+    return max(1_048_576, min(configured, 50 * 1024 * 1024))
+
+
+def validate_office_package(blob, kind):
+    if not isinstance(blob, bytes) or not blob:
+        raise ValueError('文件质检失败：生成文件为空')
+    if len(blob) > max_order_output_bytes():
+        raise ValueError('文件质检失败：生成文件超过大小限制')
+    required = {
+        'docx': {'[Content_Types].xml', 'word/document.xml'},
+        'pptx': {'[Content_Types].xml', 'ppt/presentation.xml'},
+    }.get(kind)
+    if not required:
+        raise ValueError('不支持的Office文件类型')
+    try:
+        with zipfile.ZipFile(BytesIO(blob)) as archive:
+            if not required.issubset(set(archive.namelist())):
+                raise ValueError('文件质检失败：Office文档结构不完整')
+            damaged = archive.testzip()
+            if damaged:
+                raise ValueError('文件质检失败：Office文档数据校验未通过')
+    except zipfile.BadZipFile as exc:
+        raise ValueError('文件质检失败：生成文件不是有效的Office压缩包') from exc
+
 
 
 def connect_db():
@@ -344,18 +378,37 @@ async def generate_order_draft(
             blob = generated.body
             mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
             filename = title + ".pptx"
-            # Re-open the generated package as a basic integrity check.
+            validate_office_package(blob, "pptx")
             presentation = Presentation(BytesIO(blob))
-            if len(presentation.slides) < 1:
-                raise ValueError("PPT质检失败：没有有效幻灯片")
+            if len(presentation.slides) < 2:
+                raise ValueError("PPT质检失败：至少需要封面和一页内容")
+            if not any(
+                shape.has_text_frame and shape.text.strip()
+                for slide in presentation.slides[1:]
+                for shape in slide.shapes
+            ):
+                raise ValueError("PPT质检失败：内容页没有可见文本")
         else:
             generated = await generate_docx(title=title, content=draft)
             blob = generated.body
             mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             filename = title + ".docx"
+            validate_office_package(blob, "docx")
             document = Document(BytesIO(blob))
-            if not document.paragraphs and not document.tables:
-                raise ValueError("Word质检失败：文档内容为空")
+            body_text = " ".join(
+                paragraph.text.strip()
+                for paragraph in document.paragraphs[1:]
+                if paragraph.text.strip()
+            )
+            table_text = " ".join(
+                cell.text.strip()
+                for table in document.tables
+                for row in table.rows
+                for cell in row.cells
+                if cell.text.strip()
+            )
+            if not (body_text or table_text):
+                raise ValueError("Word质检失败：标题之外没有正文内容")
 
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with connect_db() as conn:
@@ -423,6 +476,8 @@ async def update_order(
     require_admin(x_admin_token)
     if status not in STATUSES:
         raise HTTPException(status_code=400, detail="无效的订单状态")
+    if not all(math.isfinite(value) for value in (revenue, api_cost, labor_cost)):
+        raise HTTPException(status_code=400, detail="金额必须是有效的有限数值")
     if min(revenue, api_cost, labor_cost) < 0:
         raise HTTPException(status_code=400, detail="金额不能为负数")
     if max(revenue, api_cost, labor_cost) > 10000000:
@@ -430,6 +485,17 @@ async def update_order(
 
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with connect_db() as conn:
+        current = conn.execute(
+            "SELECT status, output_blob FROM orders WHERE order_no=?",
+            (order_no,),
+        ).fetchone()
+        if not current:
+            raise HTTPException(status_code=404, detail="订单不存在")
+        if status in {"待交付", "已完成"} and not current["output_blob"]:
+            raise HTTPException(
+                status_code=409,
+                detail="订单尚无已生成文件，不能进入待交付或已完成状态。",
+            )
         cursor = conn.execute("""
             UPDATE orders
             SET status=?, revenue=?, api_cost=?, labor_cost=?, updated_at=?
