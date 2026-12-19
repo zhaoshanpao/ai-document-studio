@@ -314,8 +314,11 @@ def test_public_ai_endpoint_rate_limit_without_calling_ai(monkeypatch):
 
 
 def test_duplicate_generation_is_blocked_while_order_is_processing():
+    import orders
     from orders import connect_db
 
+    # Keep this test independent from the module-level in-memory submit limiter.
+    orders._RATE_BUCKETS.clear()
     created = client.post(
         "/api/orders",
         data={
