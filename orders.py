@@ -110,11 +110,63 @@ def init_db():
             )
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_order_events_order_no ON order_events(order_no, id)")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS ai_usage_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL,
+                status TEXT NOT NULL,
+                prompt_tokens INTEGER,
+                completion_tokens INTEGER,
+                total_tokens INTEGER,
+                usage_source TEXT NOT NULL,
+                duration_ms INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_ai_usage_created_at ON ai_usage_events(created_at, id)")
         conn.commit()
 
 
 init_db()
 
+
+
+def _safe_token_count(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if number >= 0 else None
+
+
+def record_ai_usage(provider, model, status, usage=None, duration_ms=0):
+    """Persist token telemetry only; never store prompts, outputs, keys, or guessed costs."""
+    usage = usage if isinstance(usage, dict) else {}
+    prompt_tokens = _safe_token_count(usage.get("prompt_tokens"))
+    completion_tokens = _safe_token_count(usage.get("completion_tokens"))
+    total_tokens = _safe_token_count(usage.get("total_tokens"))
+    if total_tokens is None and prompt_tokens is not None and completion_tokens is not None:
+        total_tokens = prompt_tokens + completion_tokens
+    usage_source = "provider_response" if any(
+        value is not None for value in (prompt_tokens, completion_tokens, total_tokens)
+    ) else "missing"
+    duration = _safe_token_count(duration_ms) or 0
+    with connect_db() as conn:
+        conn.execute(
+            """INSERT INTO ai_usage_events
+               (provider, model, status, prompt_tokens, completion_tokens,
+                total_tokens, usage_source, duration_ms, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                str(provider)[:120], str(model)[:160], str(status)[:30],
+                prompt_tokens, completion_tokens, total_tokens, usage_source,
+                duration, datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            ),
+        )
+        conn.commit()
 
 def record_order_event(order_no, event_type, detail=""):
     """Append a minimal audit event; never store customer credentials or secrets."""
@@ -391,6 +443,42 @@ async def admin_metrics(x_admin_token: str = Header(default="")):
         "labor_cost_recorded": round(labor_cost, 4),
         "net_profit_recorded": round(revenue - api_cost - labor_cost, 4),
         "note": "仅汇总后台手动录入的金额，不代表已核验的实际收款或服务商账单。",
+    }
+
+
+
+
+@router.get("/api/admin/ai-usage")
+async def admin_ai_usage(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with connect_db() as conn:
+        totals = conn.execute("""
+            SELECT COUNT(*) AS requests_total,
+                   SUM(CASE WHEN status='success' THEN 1 ELSE 0 END) AS successful_requests,
+                   SUM(CASE WHEN status!='success' THEN 1 ELSE 0 END) AS failed_requests,
+                   COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+                   COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+                   COALESCE(SUM(total_tokens), 0) AS total_tokens,
+                   SUM(CASE WHEN usage_source='missing' THEN 1 ELSE 0 END) AS missing_usage
+            FROM ai_usage_events
+        """).fetchone()
+        recent = conn.execute("""
+            SELECT provider, model, status, prompt_tokens, completion_tokens,
+                   total_tokens, usage_source, duration_ms, created_at
+            FROM ai_usage_events ORDER BY id DESC LIMIT 20
+        """).fetchall()
+    return {
+        "success": True,
+        "requests_total": int(totals["requests_total"] or 0),
+        "successful_requests": int(totals["successful_requests"] or 0),
+        "failed_requests": int(totals["failed_requests"] or 0),
+        "prompt_tokens": int(totals["prompt_tokens"] or 0),
+        "completion_tokens": int(totals["completion_tokens"] or 0),
+        "total_tokens": int(totals["total_tokens"] or 0),
+        "missing_usage": int(totals["missing_usage"] or 0),
+        "cost_amount": None,
+        "cost_note": "未配置并核验服务商价格表，因此不估算费用；Token统计不等于账单金额。",
+        "recent": [dict(row) for row in recent],
     }
 
 
