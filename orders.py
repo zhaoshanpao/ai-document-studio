@@ -384,7 +384,8 @@ async def generate_order_draft(
                 raise ValueError("PPT质检失败：至少需要封面和一页内容")
             if not any(
                 shape.has_text_frame and shape.text.strip()
-                for slide in presentation.slides[1:]
+                for index, slide in enumerate(presentation.slides)
+                if index > 0
                 for shape in slide.shapes
             ):
                 raise ValueError("PPT质检失败：内容页没有可见文本")
