@@ -446,6 +446,7 @@ async function loadOrders(){
   <td>${Number(o.net_profit).toFixed(2)}</td>
   <td><button onclick="saveOrder('${esc(o.order_no)}')">保存</button>
   <button onclick="generateDraft('${esc(o.order_no)}')">AI生成初稿</button>
+  <button onclick="showEvents('${esc(o.order_no)}')">审计记录</button>
   ${o.has_output ? '<button onclick="downloadDraft(\''+esc(o.order_no)+'\')">下载初稿</button>' : ''}</td></tr>`).join('')||'<tr><td colspan="9">目前还没有订单</td></tr>';
   msg.textContent='已加载 '+d.orders.length+' 条订单。';
  }catch(e){msg.textContent='失败：'+e.message;}
@@ -465,6 +466,18 @@ async function downloadDraft(no){
  if(!r.ok){const d=await r.json();document.getElementById('msg').textContent=d.detail||'下载失败';return;}
  const blob=await r.blob(), url=URL.createObjectURL(blob), a=document.createElement('a');
  a.href=url;a.download=no+'-draft';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+}
+async function showEvents(no){
+ const token=document.getElementById('token').value;
+ const msg=document.getElementById('msg');
+ try{
+  const r=await fetch('/api/admin/orders/'+encodeURIComponent(no)+'/events',{headers:{'X-Admin-Token':token,'Cache-Control':'no-store'}});
+  const d=await r.json();if(!r.ok)throw new Error(d.detail||'读取审计记录失败');
+  const events=d.events||[];
+  msg.textContent=events.length
+   ? '订单 '+no+' 的操作记录：\\n'+events.map(e=>e.created_at+' | '+e.event_type+' | '+e.detail).join('\\n')
+   : '订单 '+no+' 暂无审计记录。';
+ }catch(e){msg.textContent='读取审计记录失败：'+e.message;}
 }
 async function saveOrder(no){
  const token=document.getElementById('token').value, f=new FormData();
