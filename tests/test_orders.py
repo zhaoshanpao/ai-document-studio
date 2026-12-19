@@ -311,3 +311,35 @@ def test_public_ai_endpoint_rate_limit_without_calling_ai(monkeypatch):
     limited = isolated_client.post("/ai-write")
     assert limited.status_code == 429
     assert "retry-after" in limited.headers
+
+
+def test_duplicate_generation_is_blocked_while_order_is_processing():
+    import orders
+    from orders import connect_db
+
+    # Keep this test independent from the module-level in-memory submit limiter.
+    orders._RATE_BUCKETS.clear()
+    created = client.post(
+        "/api/orders",
+        data={
+            "customer_name": "并发保护测试",
+            "contact": "guard@example.com",
+            "service_type": "Word文档",
+            "title": "防重复生成",
+            "requirements": "验证处理中订单不能重复触发AI生成。",
+        },
+    ).json()
+    order_no = created["order_no"]
+    with connect_db() as conn:
+        conn.execute(
+            "UPDATE orders SET status='处理中' WHERE order_no=?",
+            (order_no,),
+        )
+        conn.commit()
+
+    response = client.post(
+        f"/api/admin/orders/{order_no}/generate",
+        headers={"X-Admin-Token": "test-admin-token"},
+    )
+    assert response.status_code == 409
+    assert "正在生成中" in response.json()["detail"]
