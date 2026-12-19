@@ -2,7 +2,8 @@ import os
 import re
 import asyncio
 import json
-from urllib.parse import quote
+import time
+from urllib.parse import quote, urlparse
 
 import httpx
 from fastapi import FastAPI, Form
@@ -12,7 +13,7 @@ from docx.shared import Pt, RGBColor
 from pptx import Presentation
 from pptx.dml.color import RGBColor as PPTRGBColor
 from pptx.util import Inches, Pt as PPTPt
-from orders import router as orders_router
+from orders import router as orders_router, record_ai_usage
 from security import PublicRateLimitMiddleware
 from customer_page import router as customer_page_router
 
@@ -73,6 +74,22 @@ async def ask_ai(prompt):
         raise ValueError("AI请求内容过长，请拆分后重试")
 
     url = f"{BASE_URL}/chat/completions"
+    provider = urlparse(BASE_URL).hostname or "unknown"
+    started_at = time.monotonic()
+
+    def log_usage(status, usage=None):
+        try:
+            record_ai_usage(
+                provider=provider,
+                model=MODEL,
+                status=status,
+                usage=usage,
+                duration_ms=int((time.monotonic() - started_at) * 1000),
+            )
+        except Exception as exc:
+            # Telemetry must never make an otherwise successful generation fail.
+            print(f"AI用量记录写入失败：{type(exc).__name__}", flush=True)
+
     headers = {
         "Authorization": f"Bearer {API_KEY}",
         "Content-Type": "application/json"
@@ -104,16 +121,20 @@ async def ask_ai(prompt):
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(url, headers=headers, json=payload)
     except asyncio.TimeoutError:
+        log_usage("failed")
         raise ValueError("AI服务当前请求较多，请稍后重试")
     except httpx.TimeoutException:
+        log_usage("failed")
         raise ValueError("AI服务响应超时，请稍后重试")
     except httpx.HTTPError:
+        log_usage("failed")
         raise ValueError("暂时无法连接AI服务，请稍后重试")
     finally:
         if acquired:
             _AI_SEMAPHORE.release()
 
     if response.status_code != 200:
+        log_usage("failed")
         print(
             f"AI API错误，状态码：{response.status_code}，返回：{response.text[:500]}",
             flush=True
@@ -121,18 +142,24 @@ async def ask_ai(prompt):
         raise ValueError("AI服务请求失败")
 
     if len(response.content) > 2_000_000:
+        log_usage("failed")
         raise ValueError("AI服务返回内容过大，已停止处理")
 
     try:
         result = response.json()
         content = result["choices"][0]["message"]["content"]
     except (ValueError, KeyError, IndexError, TypeError):
+        log_usage("failed")
         raise ValueError("AI返回内容格式异常，请重新尝试")
 
     if not isinstance(content, str) or not content.strip():
+        log_usage("failed", result.get("usage") if isinstance(result, dict) else None)
         raise ValueError("AI未返回有效文本")
     if len(content) > AI_MAX_RESPONSE_CHARS:
+        log_usage("failed", result.get("usage") if isinstance(result, dict) else None)
         raise ValueError("AI返回内容超出长度限制")
+
+    log_usage("success", result.get("usage") if isinstance(result, dict) else None)
     return content
 
 
