@@ -714,16 +714,16 @@ def test_admin_ai_usage_requires_token_and_reports_token_telemetry():
 def test_ai_usage_token_counts_reject_invalid_values():
     from orders import record_ai_usage
 
+    headers = {"X-Admin-Token": "test-admin-token"}
+    before = client.get("/api/admin/ai-usage", headers=headers).json()
     record_ai_usage(
         provider="provider",
         model="model",
         status="success",
         usage={"prompt_tokens": -4, "completion_tokens": "bad", "total_tokens": True},
     )
-    data = client.get(
-        "/api/admin/ai-usage",
-        headers={"X-Admin-Token": "test-admin-token"},
-    ).json()
-    assert data["prompt_tokens"] == 0
-    assert data["completion_tokens"] == 0
-    assert data["total_tokens"] == 0
+    after = client.get("/api/admin/ai-usage", headers=headers).json()
+    assert after["prompt_tokens"] == before["prompt_tokens"]
+    assert after["completion_tokens"] == before["completion_tokens"]
+    assert after["total_tokens"] == before["total_tokens"]
+    assert after["missing_usage"] == before["missing_usage"] + 1
