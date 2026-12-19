@@ -629,6 +629,7 @@ def test_admin_page_exposes_backup_and_metrics_controls():
     assert "verifyBackup()" in page.text
     assert "loadMetrics()" in page.text
     assert "loadAIUsage()" in page.text
+    assert "aiUsageRecent" in page.text
 
 
 
