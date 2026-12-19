@@ -10,6 +10,7 @@ on:
       - fix/v0.8.2-rate-limit-hardening
       - fix/v0.8.3-ai-cost-guardrails
       - fix/v0.8.4-admin-backup-export
+      - fix/v0.8.5-order-workflow-quality
   pull_request:
     branches:
       - main

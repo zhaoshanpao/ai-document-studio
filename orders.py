@@ -2,11 +2,14 @@ import os
 import sqlite3
 import secrets
 import hashlib
+import math
+import zipfile
 import time
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
+from io import BytesIO
 
 from fastapi import APIRouter, Form, Header, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
@@ -21,6 +24,37 @@ _RATE_BUCKETS = {}
 _RATE_WINDOW_SECONDS = 600
 _RATE_LIMIT = 8
 SERVICES = {"Word文档", "PPT制作", "文档排版", "其他需求"}
+
+
+def max_order_output_bytes():
+    try:
+        configured = int(os.getenv('ORDER_OUTPUT_MAX_BYTES', str(20 * 1024 * 1024)))
+    except (TypeError, ValueError):
+        configured = 20 * 1024 * 1024
+    return max(1_048_576, min(configured, 50 * 1024 * 1024))
+
+
+def validate_office_package(blob, kind):
+    if not isinstance(blob, bytes) or not blob:
+        raise ValueError('文件质检失败：生成文件为空')
+    if len(blob) > max_order_output_bytes():
+        raise ValueError('文件质检失败：生成文件超过大小限制')
+    required = {
+        'docx': {'[Content_Types].xml', 'word/document.xml'},
+        'pptx': {'[Content_Types].xml', 'ppt/presentation.xml'},
+    }.get(kind)
+    if not required:
+        raise ValueError('不支持的Office文件类型')
+    try:
+        with zipfile.ZipFile(BytesIO(blob)) as archive:
+            if not required.issubset(set(archive.namelist())):
+                raise ValueError('文件质检失败：Office文档结构不完整')
+            damaged = archive.testzip()
+            if damaged:
+                raise ValueError('文件质检失败：Office文档数据校验未通过')
+    except zipfile.BadZipFile as exc:
+        raise ValueError('文件质检失败：生成文件不是有效的Office压缩包') from exc
+
 
 
 def connect_db():
@@ -258,6 +292,35 @@ async def customer_download_order(order_no: str, x_customer_token: str = Header(
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}", "Cache-Control": "no-store", "Pragma": "no-cache"})
 
 
+@router.get("/api/admin/metrics")
+async def admin_metrics(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with connect_db() as conn:
+        totals = conn.execute("""
+            SELECT COUNT(*) AS orders_total,
+                   COALESCE(SUM(revenue), 0) AS revenue,
+                   COALESCE(SUM(api_cost), 0) AS api_cost,
+                   COALESCE(SUM(labor_cost), 0) AS labor_cost
+            FROM orders
+        """).fetchone()
+        grouped = conn.execute(
+            "SELECT status, COUNT(*) AS count FROM orders GROUP BY status"
+        ).fetchall()
+    revenue = float(totals["revenue"])
+    api_cost = float(totals["api_cost"])
+    labor_cost = float(totals["labor_cost"])
+    return {
+        "success": True,
+        "orders_total": int(totals["orders_total"]),
+        "status_counts": {row["status"]: int(row["count"]) for row in grouped},
+        "revenue_recorded": round(revenue, 4),
+        "api_cost_recorded": round(api_cost, 4),
+        "labor_cost_recorded": round(labor_cost, 4),
+        "net_profit_recorded": round(revenue - api_cost - labor_cost, 4),
+        "note": "仅汇总后台手动录入的金额，不代表已核验的实际收款或服务商账单。",
+    }
+
+
 @router.get("/api/admin/orders")
 async def list_orders(
     x_admin_token: str = Header(default="")
@@ -344,18 +407,38 @@ async def generate_order_draft(
             blob = generated.body
             mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
             filename = title + ".pptx"
-            # Re-open the generated package as a basic integrity check.
+            validate_office_package(blob, "pptx")
             presentation = Presentation(BytesIO(blob))
-            if len(presentation.slides) < 1:
-                raise ValueError("PPT质检失败：没有有效幻灯片")
+            if len(presentation.slides) < 2:
+                raise ValueError("PPT质检失败：至少需要封面和一页内容")
+            if not any(
+                shape.has_text_frame and shape.text.strip()
+                for index, slide in enumerate(presentation.slides)
+                if index > 0
+                for shape in slide.shapes
+            ):
+                raise ValueError("PPT质检失败：内容页没有可见文本")
         else:
             generated = await generate_docx(title=title, content=draft)
             blob = generated.body
             mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             filename = title + ".docx"
+            validate_office_package(blob, "docx")
             document = Document(BytesIO(blob))
-            if not document.paragraphs and not document.tables:
-                raise ValueError("Word质检失败：文档内容为空")
+            body_text = " ".join(
+                paragraph.text.strip()
+                for paragraph in document.paragraphs[1:]
+                if paragraph.text.strip()
+            )
+            table_text = " ".join(
+                cell.text.strip()
+                for table in document.tables
+                for row in table.rows
+                for cell in row.cells
+                if cell.text.strip()
+            )
+            if not (body_text or table_text):
+                raise ValueError("Word质检失败：标题之外没有正文内容")
 
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with connect_db() as conn:
@@ -407,7 +490,11 @@ async def download_order_draft(
     return Response(
         content=row["output_blob"],
         media_type=row["output_mime"] or "application/octet-stream",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"}
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+            "Cache-Control": "no-store",
+            "Pragma": "no-cache",
+        },
     )
 
 
@@ -423,6 +510,8 @@ async def update_order(
     require_admin(x_admin_token)
     if status not in STATUSES:
         raise HTTPException(status_code=400, detail="无效的订单状态")
+    if not all(math.isfinite(value) for value in (revenue, api_cost, labor_cost)):
+        raise HTTPException(status_code=400, detail="金额必须是有效的有限数值")
     if min(revenue, api_cost, labor_cost) < 0:
         raise HTTPException(status_code=400, detail="金额不能为负数")
     if max(revenue, api_cost, labor_cost) > 10000000:
@@ -430,6 +519,17 @@ async def update_order(
 
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with connect_db() as conn:
+        current = conn.execute(
+            "SELECT status, output_blob FROM orders WHERE order_no=?",
+            (order_no,),
+        ).fetchone()
+        if not current:
+            raise HTTPException(status_code=404, detail="订单不存在")
+        if status in {"待交付", "已完成"} and not current["output_blob"]:
+            raise HTTPException(
+                status_code=409,
+                detail="订单尚无已生成文件，不能进入待交付或已完成状态。",
+            )
         cursor = conn.execute("""
             UPDATE orders
             SET status=?, revenue=?, api_cost=?, labor_cost=?, updated_at=?
@@ -465,8 +565,10 @@ small{color:#64748b}.scroll{overflow-x:auto}.message{margin:10px 0;color:#2563eb
 <div class="panel">
 <label>后台口令 <input id="token" type="password" autocomplete="current-password" placeholder="输入Render中设置的ADMIN_TOKEN"></label>
 <button onclick="loadOrders()">登录并刷新订单</button>
+<button onclick="downloadBackup()">下载数据库备份</button>
 <div id="msg" class="message">订单后台仅供管理员使用。</div>
 </div>
+<div class="panel"><h2>经营概览</h2><div id="metrics">登录后显示统计数据。金额仅统计后台手动录入值。</div><button onclick="loadMetrics()">刷新经营数据</button></div>
 <div class="panel"><div class="scroll"><table>
 <thead><tr><th>订单编号/时间</th><th>客户/联系方式</th><th>服务与需求</th><th>状态</th><th>收入</th><th>API成本</th><th>人工成本</th><th>净收益</th><th>操作</th></tr></thead>
 <tbody id="rows"><tr><td colspan="9">请先登录</td></tr></tbody>
@@ -474,6 +576,31 @@ small{color:#64748b}.scroll{overflow-x:auto}.message{margin:10px 0;color:#2563eb
 </main>
 <script>
 function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+async function loadMetrics(){
+ const token=document.getElementById('token').value;
+ const box=document.getElementById('metrics');
+ try{
+  const r=await fetch('/api/admin/metrics',{headers:{'X-Admin-Token':token}});
+  const d=await r.json();if(!r.ok)throw new Error(d.detail||'读取统计失败');
+  box.textContent='订单 '+d.orders_total+' 单 | 收入记录 ¥'+Number(d.revenue_recorded).toFixed(2)
+   +' | API成本 ¥'+Number(d.api_cost_recorded).toFixed(4)
+   +' | 人工成本 ¥'+Number(d.labor_cost_recorded).toFixed(2)
+   +' | 账面净额 ¥'+Number(d.net_profit_recorded).toFixed(2)
+   +'。'+d.note;
+ }catch(e){box.textContent='统计读取失败：'+e.message;}
+}
+async function downloadBackup(){
+ const token=document.getElementById('token').value;
+ const msg=document.getElementById('msg');msg.textContent='正在创建数据库备份…';
+ try{
+  const r=await fetch('/api/admin/backup',{headers:{'X-Admin-Token':token}});
+  if(!r.ok){const d=await r.json();throw new Error(d.detail||'备份下载失败');}
+  const blob=await r.blob(), url=URL.createObjectURL(blob), a=document.createElement('a');
+  a.href=url;a.download='ai-document-studio-backup.sqlite3';
+  document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+  msg.textContent='备份已下载。请加密保存，不要上传到公开网盘或Git仓库。';
+ }catch(e){msg.textContent='备份失败：'+e.message;}
+}
 async function loadOrders(){
  const token=document.getElementById('token').value;
  const msg=document.getElementById('msg');msg.textContent='正在读取订单…';
@@ -494,6 +621,7 @@ async function loadOrders(){
   <button onclick="showEvents('${esc(o.order_no)}')">审计记录</button>
   ${o.has_output ? '<button onclick="downloadDraft(\''+esc(o.order_no)+'\')">下载初稿</button>' : ''}</td></tr>`).join('')||'<tr><td colspan="9">目前还没有订单</td></tr>';
   msg.textContent='已加载 '+d.orders.length+' 条订单。';
+  loadMetrics();
  }catch(e){msg.textContent='失败：'+e.message;}
 }
 async function generateDraft(no){
