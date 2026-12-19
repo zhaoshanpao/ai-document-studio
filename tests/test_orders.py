@@ -626,6 +626,7 @@ def test_admin_page_exposes_backup_and_metrics_controls():
     page = client.get("/orders/admin")
     assert page.status_code == 200
     assert "downloadBackup()" in page.text
+    assert "verifyBackup()" in page.text
     assert "loadMetrics()" in page.text
 
 
