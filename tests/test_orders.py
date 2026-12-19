@@ -459,3 +459,14 @@ def test_customer_status_response_is_not_cacheable():
     )
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
+
+
+def test_ai_environment_limits_are_safely_bounded(monkeypatch):
+    import main
+
+    monkeypatch.setenv("AI_REQUEST_TIMEOUT", "not-a-number")
+    assert main.bounded_int_env("AI_REQUEST_TIMEOUT", 120, 15, 180) == 120
+    monkeypatch.setenv("AI_MAX_CONCURRENT_REQUESTS", "99")
+    assert main.bounded_int_env("AI_MAX_CONCURRENT_REQUESTS", 2, 1, 4) == 4
+    monkeypatch.setenv("AI_MAX_TOKENS", "1")
+    assert main.bounded_int_env("AI_MAX_TOKENS", 6000, 256, 6000) == 256
