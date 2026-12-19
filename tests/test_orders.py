@@ -1,6 +1,7 @@
 import os
 import sys
 import tempfile
+import pytest
 from pathlib import Path
 
 # Ensure the repository root is importable when pytest collects this file.
@@ -22,7 +23,7 @@ def test_health_reports_v060():
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
-    assert response.json()["version"] == "0.8.4"
+    assert response.json()["version"] == "0.8.5"
 
 
 def test_customer_can_submit_order():
@@ -66,6 +67,27 @@ def test_admin_can_list_and_update_order():
     assert listed.status_code == 200
     assert any(order["order_no"] == order_no for order in listed.json()["orders"])
 
+    blocked = client.post(
+        f"/api/admin/orders/{order_no}/update",
+        headers=headers,
+        data={
+            "status": "已完成",
+            "revenue": "19.9",
+            "api_cost": "0.01",
+            "labor_cost": "2",
+        },
+    )
+    assert blocked.status_code == 409
+
+    from orders import connect_db
+    with connect_db() as conn:
+        conn.execute(
+            "UPDATE orders SET output_blob=?, output_filename=?, output_mime=? WHERE order_no=?",
+            (b"test-artifact", "test.docx",
+             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+             order_no),
+        )
+        conn.commit()
     updated = client.post(
         f"/api/admin/orders/{order_no}/update",
         headers=headers,
@@ -243,13 +265,9 @@ def test_customer_token_status_and_delivery_gate():
         headers=headers,
         data={"status": "已完成", "revenue": "19.9", "api_cost": "0.01", "labor_cost": "1"},
     )
-    assert admin_update.status_code == 200
-    # No output file exists yet, so completion alone must not create a downloadable file.
-    status_after = client.get(f"/api/orders/{order_no}", headers={"X-Customer-Token": token})
-    assert status_after.status_code == 200
-    assert status_after.json()["delivery_available"] is False
+    assert admin_update.status_code == 409
 
-    # Simulate an approved output artifact to verify the customer download gate.
+    # Simulate an approved output artifact, then allow completion.
     from orders import connect_db
     with connect_db() as conn:
         conn.execute(
@@ -259,6 +277,12 @@ def test_customer_token_status_and_delivery_gate():
              order_no),
         )
         conn.commit()
+    admin_update = client.post(
+        f"/api/admin/orders/{order_no}/update",
+        headers=headers,
+        data={"status": "已完成", "revenue": "19.9", "api_cost": "0.01", "labor_cost": "1"},
+    )
+    assert admin_update.status_code == 200
     ready = client.get(f"/api/orders/{order_no}", headers={"X-Customer-Token": token})
     assert ready.json()["delivery_available"] is True
     delivered = client.get(f"/api/orders/{order_no}/download", headers={"X-Customer-Token": token})
@@ -499,3 +523,64 @@ def test_admin_database_backup_is_authenticated_and_valid_sqlite():
     integrity = snapshot.execute("PRAGMA integrity_check").fetchone()[0]
     assert integrity == "ok"
     snapshot.close()
+
+
+def test_admin_cannot_mark_order_delivered_without_file():
+    created = client.post(
+        "/api/orders",
+        data={
+            "customer_name": "状态保护测试",
+            "contact": "status@example.com",
+            "service_type": "Word文档",
+            "title": "状态保护",
+            "requirements": "验证无文件订单不能完成。",
+        },
+    ).json()
+    headers = {"X-Admin-Token": "test-admin-token"}
+    for target_status in ("待交付", "已完成"):
+        response = client.post(
+            f"/api/admin/orders/{created['order_no']}/update",
+            headers=headers,
+            data={"status": target_status, "revenue": "0", "api_cost": "0", "labor_cost": "0"},
+        )
+        assert response.status_code == 409
+
+
+def test_admin_rejects_non_finite_financial_values():
+    created = client.post(
+        "/api/orders",
+        data={
+            "customer_name": "金额边界测试",
+            "contact": "money@example.com",
+            "service_type": "Word文档",
+            "title": "金额边界",
+            "requirements": "验证NaN和无穷大不能写入财务字段。",
+        },
+    ).json()
+    headers = {"X-Admin-Token": "test-admin-token"}
+    for amount in ("nan", "inf", "-inf"):
+        response = client.post(
+            f"/api/admin/orders/{created['order_no']}/update",
+            headers=headers,
+            data={"status": "待处理", "revenue": amount, "api_cost": "0", "labor_cost": "0"},
+        )
+        assert response.status_code == 400
+
+
+def test_office_package_validator_rejects_corrupt_and_oversized_files(monkeypatch):
+    import io
+    import zipfile
+    from orders import validate_office_package
+
+    valid = io.BytesIO()
+    with zipfile.ZipFile(valid, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", "<document/>")
+    validate_office_package(valid.getvalue(), "docx")
+
+    with pytest.raises(ValueError):
+        validate_office_package(b"not-a-zip", "docx")
+
+    monkeypatch.setenv("ORDER_OUTPUT_MAX_BYTES", "1048576")
+    with pytest.raises(ValueError):
+        validate_office_package(b"x" * (1024 * 1024 + 1), "docx")
