@@ -732,6 +732,7 @@ small{color:#64748b}.scroll{overflow-x:auto}.message{margin:10px 0;color:#2563eb
 <div id="msg" class="message">订单后台仅供管理员使用。</div>
 </div>
 <div class="panel"><h2>经营概览</h2><div id="metrics">登录后显示统计数据。金额仅统计后台手动录入值。</div><button onclick="loadMetrics()">刷新经营数据</button></div>
+<div class="panel"><h2>AI用量统计</h2><div id="aiUsage">登录后显示Token用量。</div><button onclick="loadAIUsage()">刷新AI用量</button></div>
 <div class="panel"><div class="scroll"><table>
 <thead><tr><th>订单编号/时间</th><th>客户/联系方式</th><th>服务与需求</th><th>状态</th><th>收入</th><th>API成本</th><th>人工成本</th><th>净收益</th><th>操作</th></tr></thead>
 <tbody id="rows"><tr><td colspan="9">请先登录</td></tr></tbody>
@@ -751,6 +752,17 @@ async function loadMetrics(){
    +' | 账面净额 ¥'+Number(d.net_profit_recorded).toFixed(2)
    +'。'+d.note;
  }catch(e){box.textContent='统计读取失败：'+e.message;}
+}
+async function loadAIUsage(){
+ const token=document.getElementById('token').value;
+ const box=document.getElementById('aiUsage');
+ try{
+  const r=await fetch('/api/admin/ai-usage',{headers:{'X-Admin-Token':token}});
+  const d=await r.json();if(!r.ok)throw new Error(d.detail||'读取AI用量失败');
+  box.textContent='调用 '+d.requests_total+' 次（成功 '+d.successful_requests+' / 失败 '+d.failed_requests+'）'
+   +' | Prompt Tokens '+d.prompt_tokens+' | Completion Tokens '+d.completion_tokens
+   +' | 总 Tokens '+d.total_tokens+' | 未返回用量 '+d.missing_usage+' 次。'+d.cost_note;
+ }catch(e){box.textContent='AI用量读取失败：'+e.message;}
 }
 async function downloadBackup(){
  const token=document.getElementById('token').value;
@@ -797,7 +809,7 @@ async function loadOrders(){
   <button onclick="showEvents('${esc(o.order_no)}')">审计记录</button>
   ${o.has_output ? '<button onclick="downloadDraft(\''+esc(o.order_no)+'\')">下载初稿</button>' : ''}</td></tr>`).join('')||'<tr><td colspan="9">目前还没有订单</td></tr>';
   msg.textContent='已加载 '+d.orders.length+' 条订单。';
-  loadMetrics();
+  loadMetrics();\n  loadAIUsage();
  }catch(e){msg.textContent='失败：'+e.message;}
 }
 async function generateDraft(no){
