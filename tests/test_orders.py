@@ -584,3 +584,46 @@ def test_office_package_validator_rejects_corrupt_and_oversized_files(monkeypatc
     monkeypatch.setenv("ORDER_OUTPUT_MAX_BYTES", "1048576")
     with pytest.raises(ValueError):
         validate_office_package(b"x" * (1024 * 1024 + 1), "docx")
+
+
+def test_admin_metrics_are_authenticated_and_reflect_recorded_amounts():
+    headers = {"X-Admin-Token": "test-admin-token"}
+    unauthorized = client.get("/api/admin/metrics")
+    assert unauthorized.status_code == 401
+
+    before = client.get("/api/admin/metrics", headers=headers)
+    assert before.status_code == 200
+    previous = before.json()
+
+    created = client.post(
+        "/api/orders",
+        data={
+            "customer_name": "经营统计测试",
+            "contact": "metrics@example.com",
+            "service_type": "Word文档",
+            "title": "经营统计",
+            "requirements": "验证后台经营数据汇总。",
+        },
+    ).json()
+    updated = client.post(
+        f"/api/admin/orders/{created['order_no']}/update",
+        headers=headers,
+        data={"status": "待处理", "revenue": "10", "api_cost": "2", "labor_cost": "3"},
+    )
+    assert updated.status_code == 200
+
+    after = client.get("/api/admin/metrics", headers=headers)
+    assert after.status_code == 200
+    current = after.json()
+    assert current["orders_total"] == previous["orders_total"] + 1
+    assert abs(current["revenue_recorded"] - previous["revenue_recorded"] - 10) < 0.0001
+    assert abs(current["api_cost_recorded"] - previous["api_cost_recorded"] - 2) < 0.0001
+    assert abs(current["labor_cost_recorded"] - previous["labor_cost_recorded"] - 3) < 0.0001
+    assert abs(current["net_profit_recorded"] - previous["net_profit_recorded"] - 5) < 0.0001
+
+
+def test_admin_page_exposes_backup_and_metrics_controls():
+    page = client.get("/orders/admin")
+    assert page.status_code == 200
+    assert "downloadBackup()" in page.text
+    assert "loadMetrics()" in page.text
