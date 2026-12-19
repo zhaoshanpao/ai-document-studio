@@ -565,6 +565,7 @@ small{color:#64748b}.scroll{overflow-x:auto}.message{margin:10px 0;color:#2563eb
 <div class="panel">
 <label>后台口令 <input id="token" type="password" autocomplete="current-password" placeholder="输入Render中设置的ADMIN_TOKEN"></label>
 <button onclick="loadOrders()">登录并刷新订单</button>
+<button onclick="downloadBackup()">下载数据库备份</button>
 <div id="msg" class="message">订单后台仅供管理员使用。</div>
 </div>
 <div class="panel"><div class="scroll"><table>
@@ -574,6 +575,18 @@ small{color:#64748b}.scroll{overflow-x:auto}.message{margin:10px 0;color:#2563eb
 </main>
 <script>
 function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+async function downloadBackup(){
+ const token=document.getElementById('token').value;
+ const msg=document.getElementById('msg');msg.textContent='正在创建数据库备份…';
+ try{
+  const r=await fetch('/api/admin/backup',{headers:{'X-Admin-Token':token}});
+  if(!r.ok){const d=await r.json();throw new Error(d.detail||'备份下载失败');}
+  const blob=await r.blob(), url=URL.createObjectURL(blob), a=document.createElement('a');
+  a.href=url;a.download='ai-document-studio-backup.sqlite3';
+  document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+  msg.textContent='备份已下载。请加密保存，不要上传到公开网盘或Git仓库。';
+ }catch(e){msg.textContent='备份失败：'+e.message;}
+}
 async function loadOrders(){
  const token=document.getElementById('token').value;
  const msg=document.getElementById('msg');msg.textContent='正在读取订单…';
