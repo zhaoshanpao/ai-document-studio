@@ -343,3 +343,27 @@ def test_duplicate_generation_is_blocked_while_order_is_processing():
     )
     assert response.status_code == 409
     assert "正在生成中" in response.json()["detail"]
+
+
+
+def test_admin_generation_rate_limit_is_shared_across_order_ids(monkeypatch):
+    from fastapi import FastAPI
+    from security import PublicRateLimitMiddleware
+
+    monkeypatch.setenv("PUBLIC_RATE_LIMIT_ENABLED", "true")
+    isolated_app = FastAPI()
+    isolated_app.add_middleware(PublicRateLimitMiddleware)
+
+    @isolated_app.post("/api/admin/orders/{order_no}/generate")
+    async def fake_generate(order_no: str):
+        return {"success": True, "order_no": order_no}
+
+    isolated_client = TestClient(isolated_app)
+    first = isolated_client.post("/api/admin/orders/ORDER-1/generate")
+    second = isolated_client.post("/api/admin/orders/ORDER-2/generate")
+    blocked = isolated_client.post("/api/admin/orders/ORDER-3/generate")
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert blocked.status_code == 429
+    assert "retry-after" in blocked.headers
