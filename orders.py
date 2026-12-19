@@ -809,7 +809,8 @@ async function loadOrders(){
   <button onclick="showEvents('${esc(o.order_no)}')">审计记录</button>
   ${o.has_output ? '<button onclick="downloadDraft(\''+esc(o.order_no)+'\')">下载初稿</button>' : ''}</td></tr>`).join('')||'<tr><td colspan="9">目前还没有订单</td></tr>';
   msg.textContent='已加载 '+d.orders.length+' 条订单。';
-  loadMetrics();\n  loadAIUsage();
+  loadMetrics();
+  loadAIUsage();
  }catch(e){msg.textContent='失败：'+e.message;}
 }
 async function generateDraft(no){
