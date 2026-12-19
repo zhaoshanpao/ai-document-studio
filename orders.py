@@ -216,11 +216,16 @@ async def generate_order_draft(
             raise HTTPException(status_code=404, detail="订单不存在")
         if order["status"] == "已取消":
             raise HTTPException(status_code=400, detail="已取消订单不能生成")
-        conn.execute(
-            "UPDATE orders SET status='处理中', error_message=NULL, updated_at=? WHERE order_no=?",
+        cursor = conn.execute(
+            """UPDATE orders
+               SET status='处理中', error_message=NULL, updated_at=?
+               WHERE order_no=? AND status != '处理中'""",
             (datetime.now(timezone.utc).isoformat(timespec="seconds"), order_no)
         )
         conn.commit()
+        # The conditional update makes this guard atomic across concurrent requests.
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=409, detail="该订单正在生成中，请勿重复触发。")
 
     try:
         # Lazy import avoids a circular import: main.py mounts this router.
