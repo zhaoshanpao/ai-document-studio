@@ -64,10 +64,30 @@ def init_db():
         }.items():
             if column not in existing:
                 conn.execute(f"ALTER TABLE orders ADD COLUMN {column} {definition}")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS order_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                order_no TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                detail TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_order_events_order_no ON order_events(order_no, id)")
         conn.commit()
 
 
 init_db()
+
+
+def record_order_event(order_no, event_type, detail=""):
+    """Append a minimal audit event; never store customer credentials or secrets."""
+    with connect_db() as conn:
+        conn.execute(
+            "INSERT INTO order_events (order_no, event_type, detail, created_at) VALUES (?, ?, ?, ?)",
+            (order_no, event_type, detail[:200], datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        )
+        conn.commit()
 
 
 def require_admin(token):
