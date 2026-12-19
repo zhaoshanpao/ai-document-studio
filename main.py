@@ -25,11 +25,19 @@ app.add_middleware(PublicRateLimitMiddleware)
 API_KEY = os.getenv("AI_API_KEY", "")
 BASE_URL = os.getenv("AI_BASE_URL", "https://api.siliconflow.cn/v1").rstrip("/")
 MODEL = os.getenv("AI_MODEL", "XingChenAGI/Xing4.1-Preview")
+def bounded_int_env(name, default, minimum, maximum):
+    try:
+        value = int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        value = default
+    return max(minimum, min(value, maximum))
+
+
 AI_MAX_PROMPT_CHARS = 40000
 AI_MAX_RESPONSE_CHARS = 150000
-AI_REQUEST_TIMEOUT = max(15, min(int(os.getenv("AI_REQUEST_TIMEOUT", "120")), 180))
-AI_MAX_TOKENS = max(256, min(int(os.getenv("AI_MAX_TOKENS", "6000")), 6000))
-AI_MAX_CONCURRENT_REQUESTS = max(1, min(int(os.getenv("AI_MAX_CONCURRENT_REQUESTS", "2")), 4))
+AI_REQUEST_TIMEOUT = bounded_int_env("AI_REQUEST_TIMEOUT", 120, 15, 180)
+AI_MAX_TOKENS = bounded_int_env("AI_MAX_TOKENS", 6000, 256, 6000)
+AI_MAX_CONCURRENT_REQUESTS = bounded_int_env("AI_MAX_CONCURRENT_REQUESTS", 2, 1, 4)
 _AI_SEMAPHORE = asyncio.Semaphore(AI_MAX_CONCURRENT_REQUESTS)
 
 
@@ -671,7 +679,7 @@ button:disabled {
         <div id="orderStatus" class="status"></div>
     </div>
 \n    <div class="footer">
-        AI文档工作室 V0.7 开发版
+        AI文档工作室 V0.8.3 开发版
     </div>
 
 </div>
