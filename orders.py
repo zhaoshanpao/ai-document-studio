@@ -292,6 +292,35 @@ async def customer_download_order(order_no: str, x_customer_token: str = Header(
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}", "Cache-Control": "no-store", "Pragma": "no-cache"})
 
 
+@router.get("/api/admin/metrics")
+async def admin_metrics(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with connect_db() as conn:
+        totals = conn.execute("""
+            SELECT COUNT(*) AS orders_total,
+                   COALESCE(SUM(revenue), 0) AS revenue,
+                   COALESCE(SUM(api_cost), 0) AS api_cost,
+                   COALESCE(SUM(labor_cost), 0) AS labor_cost
+            FROM orders
+        """).fetchone()
+        grouped = conn.execute(
+            "SELECT status, COUNT(*) AS count FROM orders GROUP BY status"
+        ).fetchall()
+    revenue = float(totals["revenue"])
+    api_cost = float(totals["api_cost"])
+    labor_cost = float(totals["labor_cost"])
+    return {
+        "success": True,
+        "orders_total": int(totals["orders_total"]),
+        "status_counts": {row["status"]: int(row["count"]) for row in grouped},
+        "revenue_recorded": round(revenue, 4),
+        "api_cost_recorded": round(api_cost, 4),
+        "labor_cost_recorded": round(labor_cost, 4),
+        "net_profit_recorded": round(revenue - api_cost - labor_cost, 4),
+        "note": "仅汇总后台手动录入的金额，不代表已核验的实际收款或服务商账单。",
+    }
+
+
 @router.get("/api/admin/orders")
 async def list_orders(
     x_admin_token: str = Header(default="")
