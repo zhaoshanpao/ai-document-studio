@@ -17,6 +17,7 @@ class PublicRateLimitMiddleware:
         "/generate-pptx": (3, 60),
         "/generate-docx": (10, 60),
         "/api/orders": (8, 600),
+        "/api/admin/backup/verify": (2, 600),
     }
     ADMIN_GENERATION_LIMIT = (2, 60)
     MAX_BUCKETS = 5000
