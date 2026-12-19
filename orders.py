@@ -2,13 +2,18 @@ import os
 import sqlite3
 import secrets
 import hashlib
+import math
+import zipfile
 import time
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
+from io import BytesIO
 
-from fastapi import APIRouter, Form, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi import APIRouter, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, Response
+from starlette.background import BackgroundTask
 
 router = APIRouter()
 DB_PATH = os.getenv("ORDERS_DB_PATH", "orders.db")
@@ -19,6 +24,37 @@ _RATE_BUCKETS = {}
 _RATE_WINDOW_SECONDS = 600
 _RATE_LIMIT = 8
 SERVICES = {"Word文档", "PPT制作", "文档排版", "其他需求"}
+
+
+def max_order_output_bytes():
+    try:
+        configured = int(os.getenv('ORDER_OUTPUT_MAX_BYTES', str(20 * 1024 * 1024)))
+    except (TypeError, ValueError):
+        configured = 20 * 1024 * 1024
+    return max(1_048_576, min(configured, 50 * 1024 * 1024))
+
+
+def validate_office_package(blob, kind):
+    if not isinstance(blob, bytes) or not blob:
+        raise ValueError('文件质检失败：生成文件为空')
+    if len(blob) > max_order_output_bytes():
+        raise ValueError('文件质检失败：生成文件超过大小限制')
+    required = {
+        'docx': {'[Content_Types].xml', 'word/document.xml'},
+        'pptx': {'[Content_Types].xml', 'ppt/presentation.xml'},
+    }.get(kind)
+    if not required:
+        raise ValueError('不支持的Office文件类型')
+    try:
+        with zipfile.ZipFile(BytesIO(blob)) as archive:
+            if not required.issubset(set(archive.namelist())):
+                raise ValueError('文件质检失败：Office文档结构不完整')
+            damaged = archive.testzip()
+            if damaged:
+                raise ValueError('文件质检失败：Office文档数据校验未通过')
+    except zipfile.BadZipFile as exc:
+        raise ValueError('文件质检失败：生成文件不是有效的Office压缩包') from exc
+
 
 
 def connect_db():
@@ -74,11 +110,63 @@ def init_db():
             )
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_order_events_order_no ON order_events(order_no, id)")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS ai_usage_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL,
+                status TEXT NOT NULL,
+                prompt_tokens INTEGER,
+                completion_tokens INTEGER,
+                total_tokens INTEGER,
+                usage_source TEXT NOT NULL,
+                duration_ms INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_ai_usage_created_at ON ai_usage_events(created_at, id)")
         conn.commit()
 
 
 init_db()
 
+
+
+def _safe_token_count(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if number >= 0 else None
+
+
+def record_ai_usage(provider, model, status, usage=None, duration_ms=0):
+    """Persist token telemetry only; never store prompts, outputs, keys, or guessed costs."""
+    usage = usage if isinstance(usage, dict) else {}
+    prompt_tokens = _safe_token_count(usage.get("prompt_tokens"))
+    completion_tokens = _safe_token_count(usage.get("completion_tokens"))
+    total_tokens = _safe_token_count(usage.get("total_tokens"))
+    if total_tokens is None and prompt_tokens is not None and completion_tokens is not None:
+        total_tokens = prompt_tokens + completion_tokens
+    usage_source = "provider_response" if any(
+        value is not None for value in (prompt_tokens, completion_tokens, total_tokens)
+    ) else "missing"
+    duration = _safe_token_count(duration_ms) or 0
+    with connect_db() as conn:
+        conn.execute(
+            """INSERT INTO ai_usage_events
+               (provider, model, status, prompt_tokens, completion_tokens,
+                total_tokens, usage_source, duration_ms, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                str(provider)[:120], str(model)[:160], str(status)[:30],
+                prompt_tokens, completion_tokens, total_tokens, usage_source,
+                duration, datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            ),
+        )
+        conn.commit()
 
 def record_order_event(order_no, event_type, detail=""):
     """Append a minimal audit event; never store customer credentials or secrets."""
@@ -89,6 +177,122 @@ def record_order_event(order_no, event_type, detail=""):
         )
         conn.commit()
 
+
+def backup_max_bytes():
+    try:
+        configured = int(os.getenv("ORDERS_BACKUP_MAX_BYTES", "26214400"))
+    except (TypeError, ValueError):
+        configured = 26214400
+    return max(1_048_576, min(configured, 104_857_600))
+
+
+@router.get("/api/admin/backup")
+async def download_database_backup(x_admin_token: str = Header(default="")):
+    """Create a consistent SQLite snapshot for an authenticated administrator."""
+    require_admin(x_admin_token)
+    fd, backup_path = tempfile.mkstemp(prefix="ai-document-studio-", suffix=".sqlite3")
+    os.close(fd)
+    try:
+        with connect_db() as source:
+            target = sqlite3.connect(backup_path, timeout=20)
+            try:
+                source.backup(target)
+            finally:
+                target.close()
+
+        size = os.path.getsize(backup_path)
+        if size > backup_max_bytes():
+            raise HTTPException(
+                status_code=413,
+                detail="数据库备份超过当前下载上限，请先调整备份策略或拆分归档。",
+            )
+
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        return FileResponse(
+            backup_path,
+            media_type="application/vnd.sqlite3",
+            filename=f"ai-document-studio-backup-{stamp}.sqlite3",
+            headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+            background=BackgroundTask(os.unlink, backup_path),
+        )
+    except Exception:
+        if os.path.exists(backup_path):
+            os.unlink(backup_path)
+        raise
+
+
+
+def backup_verify_max_bytes():
+    try:
+        configured = int(os.getenv("ORDERS_BACKUP_VERIFY_MAX_BYTES", str(100 * 1024 * 1024)))
+    except (TypeError, ValueError):
+        configured = 100 * 1024 * 1024
+    return max(1_048_576, min(configured, 200 * 1024 * 1024))
+
+
+@router.post("/api/admin/backup/verify")
+async def verify_database_backup(
+    file: UploadFile = File(...),
+    x_admin_token: str = Header(default=""),
+):
+    """Validate an uploaded SQLite backup without importing or modifying live data."""
+    require_admin(x_admin_token)
+    fd, backup_path = tempfile.mkstemp(prefix="ai-document-studio-verify-", suffix=".sqlite3")
+    os.close(fd)
+    total = 0
+    try:
+        with open(backup_path, "wb") as target:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > backup_verify_max_bytes():
+                    raise HTTPException(status_code=413, detail="备份文件超过验证大小上限")
+                target.write(chunk)
+        if total == 0:
+            raise HTTPException(status_code=400, detail="备份文件为空")
+
+        uri = Path(backup_path).resolve().as_uri() + "?mode=ro"
+        try:
+            with sqlite3.connect(uri, uri=True, timeout=10) as check:
+                check.execute("PRAGMA query_only=ON")
+                integrity = check.execute("PRAGMA integrity_check").fetchone()[0]
+                if integrity != "ok":
+                    raise HTTPException(status_code=400, detail="SQLite完整性检查未通过")
+                tables = {
+                    row[0] for row in check.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    ).fetchall()
+                }
+                required_tables = {"orders", "order_events"}
+                if not required_tables.issubset(tables):
+                    raise HTTPException(status_code=400, detail="备份缺少必要的订单或审计数据表")
+                order_columns = {
+                    row[1] for row in check.execute("PRAGMA table_info(orders)").fetchall()
+                }
+                required_columns = {"order_no", "customer_name", "status", "created_at"}
+                if not required_columns.issubset(order_columns):
+                    raise HTTPException(status_code=400, detail="订单表结构不完整，无法确认备份兼容性")
+                order_count = check.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
+                event_count = check.execute("SELECT COUNT(*) FROM order_events").fetchone()[0]
+        except sqlite3.DatabaseError as exc:
+            raise HTTPException(status_code=400, detail="文件不是可读取的SQLite数据库备份") from exc
+
+        return {
+            "success": True,
+            "valid": True,
+            "size_bytes": total,
+            "integrity_check": integrity,
+            "orders_count": order_count,
+            "order_events_count": event_count,
+            "restore_performed": False,
+            "message": "备份结构与完整性检查通过；本接口只验证，不会覆盖或导入当前数据库。",
+        }
+    finally:
+        await file.close()
+        if os.path.exists(backup_path):
+            os.unlink(backup_path)
 
 def require_admin(token):
     if not ADMIN_TOKEN:
@@ -213,6 +417,71 @@ async def customer_download_order(order_no: str, x_customer_token: str = Header(
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}", "Cache-Control": "no-store", "Pragma": "no-cache"})
 
 
+@router.get("/api/admin/metrics")
+async def admin_metrics(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with connect_db() as conn:
+        totals = conn.execute("""
+            SELECT COUNT(*) AS orders_total,
+                   COALESCE(SUM(revenue), 0) AS revenue,
+                   COALESCE(SUM(api_cost), 0) AS api_cost,
+                   COALESCE(SUM(labor_cost), 0) AS labor_cost
+            FROM orders
+        """).fetchone()
+        grouped = conn.execute(
+            "SELECT status, COUNT(*) AS count FROM orders GROUP BY status"
+        ).fetchall()
+    revenue = float(totals["revenue"])
+    api_cost = float(totals["api_cost"])
+    labor_cost = float(totals["labor_cost"])
+    return {
+        "success": True,
+        "orders_total": int(totals["orders_total"]),
+        "status_counts": {row["status"]: int(row["count"]) for row in grouped},
+        "revenue_recorded": round(revenue, 4),
+        "api_cost_recorded": round(api_cost, 4),
+        "labor_cost_recorded": round(labor_cost, 4),
+        "net_profit_recorded": round(revenue - api_cost - labor_cost, 4),
+        "note": "仅汇总后台手动录入的金额，不代表已核验的实际收款或服务商账单。",
+    }
+
+
+
+
+@router.get("/api/admin/ai-usage")
+async def admin_ai_usage(x_admin_token: str = Header(default="")):
+    require_admin(x_admin_token)
+    with connect_db() as conn:
+        totals = conn.execute("""
+            SELECT COUNT(*) AS requests_total,
+                   SUM(CASE WHEN status='success' THEN 1 ELSE 0 END) AS successful_requests,
+                   SUM(CASE WHEN status!='success' THEN 1 ELSE 0 END) AS failed_requests,
+                   COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+                   COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+                   COALESCE(SUM(total_tokens), 0) AS total_tokens,
+                   SUM(CASE WHEN usage_source='missing' THEN 1 ELSE 0 END) AS missing_usage
+            FROM ai_usage_events
+        """).fetchone()
+        recent = conn.execute("""
+            SELECT provider, model, status, prompt_tokens, completion_tokens,
+                   total_tokens, usage_source, duration_ms, created_at
+            FROM ai_usage_events ORDER BY id DESC LIMIT 20
+        """).fetchall()
+    return {
+        "success": True,
+        "requests_total": int(totals["requests_total"] or 0),
+        "successful_requests": int(totals["successful_requests"] or 0),
+        "failed_requests": int(totals["failed_requests"] or 0),
+        "prompt_tokens": int(totals["prompt_tokens"] or 0),
+        "completion_tokens": int(totals["completion_tokens"] or 0),
+        "total_tokens": int(totals["total_tokens"] or 0),
+        "missing_usage": int(totals["missing_usage"] or 0),
+        "cost_amount": None,
+        "cost_note": "未配置并核验服务商价格表，因此不估算费用；Token统计不等于账单金额。",
+        "recent": [dict(row) for row in recent],
+    }
+
+
 @router.get("/api/admin/orders")
 async def list_orders(
     x_admin_token: str = Header(default="")
@@ -299,18 +568,38 @@ async def generate_order_draft(
             blob = generated.body
             mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
             filename = title + ".pptx"
-            # Re-open the generated package as a basic integrity check.
+            validate_office_package(blob, "pptx")
             presentation = Presentation(BytesIO(blob))
-            if len(presentation.slides) < 1:
-                raise ValueError("PPT质检失败：没有有效幻灯片")
+            if len(presentation.slides) < 2:
+                raise ValueError("PPT质检失败：至少需要封面和一页内容")
+            if not any(
+                shape.has_text_frame and shape.text.strip()
+                for index, slide in enumerate(presentation.slides)
+                if index > 0
+                for shape in slide.shapes
+            ):
+                raise ValueError("PPT质检失败：内容页没有可见文本")
         else:
             generated = await generate_docx(title=title, content=draft)
             blob = generated.body
             mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             filename = title + ".docx"
+            validate_office_package(blob, "docx")
             document = Document(BytesIO(blob))
-            if not document.paragraphs and not document.tables:
-                raise ValueError("Word质检失败：文档内容为空")
+            body_text = " ".join(
+                paragraph.text.strip()
+                for paragraph in document.paragraphs[1:]
+                if paragraph.text.strip()
+            )
+            table_text = " ".join(
+                cell.text.strip()
+                for table in document.tables
+                for row in table.rows
+                for cell in row.cells
+                if cell.text.strip()
+            )
+            if not (body_text or table_text):
+                raise ValueError("Word质检失败：标题之外没有正文内容")
 
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with connect_db() as conn:
@@ -362,7 +651,11 @@ async def download_order_draft(
     return Response(
         content=row["output_blob"],
         media_type=row["output_mime"] or "application/octet-stream",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"}
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+            "Cache-Control": "no-store",
+            "Pragma": "no-cache",
+        },
     )
 
 
@@ -378,6 +671,8 @@ async def update_order(
     require_admin(x_admin_token)
     if status not in STATUSES:
         raise HTTPException(status_code=400, detail="无效的订单状态")
+    if not all(math.isfinite(value) for value in (revenue, api_cost, labor_cost)):
+        raise HTTPException(status_code=400, detail="金额必须是有效的有限数值")
     if min(revenue, api_cost, labor_cost) < 0:
         raise HTTPException(status_code=400, detail="金额不能为负数")
     if max(revenue, api_cost, labor_cost) > 10000000:
@@ -385,6 +680,17 @@ async def update_order(
 
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with connect_db() as conn:
+        current = conn.execute(
+            "SELECT status, output_blob FROM orders WHERE order_no=?",
+            (order_no,),
+        ).fetchone()
+        if not current:
+            raise HTTPException(status_code=404, detail="订单不存在")
+        if status in {"待交付", "已完成"} and not current["output_blob"]:
+            raise HTTPException(
+                status_code=409,
+                detail="订单尚无已生成文件，不能进入待交付或已完成状态。",
+            )
         cursor = conn.execute("""
             UPDATE orders
             SET status=?, revenue=?, api_cost=?, labor_cost=?, updated_at=?
@@ -420,8 +726,13 @@ small{color:#64748b}.scroll{overflow-x:auto}.message{margin:10px 0;color:#2563eb
 <div class="panel">
 <label>后台口令 <input id="token" type="password" autocomplete="current-password" placeholder="输入Render中设置的ADMIN_TOKEN"></label>
 <button onclick="loadOrders()">登录并刷新订单</button>
+<button onclick="downloadBackup()">下载数据库备份</button>
+<label>验证已有备份 <input id="backupFile" type="file" accept=".sqlite,.sqlite3,.db,application/octet-stream"></label>
+<button onclick="verifyBackup()">验证备份完整性</button>
 <div id="msg" class="message">订单后台仅供管理员使用。</div>
 </div>
+<div class="panel"><h2>经营概览</h2><div id="metrics">登录后显示统计数据。金额仅统计后台手动录入值。</div><button onclick="loadMetrics()">刷新经营数据</button></div>
+<div class="panel"><h2>AI用量统计</h2><div id="aiUsage">登录后显示Token用量。</div><button onclick="loadAIUsage()">刷新AI用量</button><div class="scroll"><table><thead><tr><th>时间</th><th>服务商</th><th>模型</th><th>状态</th><th>Prompt</th><th>Completion</th><th>总Token</th><th>耗时</th></tr></thead><tbody id="aiUsageRecent"><tr><td colspan="8">暂无记录</td></tr></tbody></table></div></div>
 <div class="panel"><div class="scroll"><table>
 <thead><tr><th>订单编号/时间</th><th>客户/联系方式</th><th>服务与需求</th><th>状态</th><th>收入</th><th>API成本</th><th>人工成本</th><th>净收益</th><th>操作</th></tr></thead>
 <tbody id="rows"><tr><td colspan="9">请先登录</td></tr></tbody>
@@ -429,6 +740,56 @@ small{color:#64748b}.scroll{overflow-x:auto}.message{margin:10px 0;color:#2563eb
 </main>
 <script>
 function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+async function loadMetrics(){
+ const token=document.getElementById('token').value;
+ const box=document.getElementById('metrics');
+ try{
+  const r=await fetch('/api/admin/metrics',{headers:{'X-Admin-Token':token}});
+  const d=await r.json();if(!r.ok)throw new Error(d.detail||'读取统计失败');
+  box.textContent='订单 '+d.orders_total+' 单 | 收入记录 ¥'+Number(d.revenue_recorded).toFixed(2)
+   +' | API成本 ¥'+Number(d.api_cost_recorded).toFixed(4)
+   +' | 人工成本 ¥'+Number(d.labor_cost_recorded).toFixed(2)
+   +' | 账面净额 ¥'+Number(d.net_profit_recorded).toFixed(2)
+   +'。'+d.note;
+ }catch(e){box.textContent='统计读取失败：'+e.message;}
+}
+async function loadAIUsage(){
+ const token=document.getElementById('token').value;
+ const box=document.getElementById('aiUsage');
+ try{
+  const r=await fetch('/api/admin/ai-usage',{headers:{'X-Admin-Token':token}});
+  const d=await r.json();if(!r.ok)throw new Error(d.detail||'读取AI用量失败');
+  box.textContent='调用 '+d.requests_total+' 次（成功 '+d.successful_requests+' / 失败 '+d.failed_requests+'）'
+   +' | Prompt Tokens '+d.prompt_tokens+' | Completion Tokens '+d.completion_tokens
+   +' | 总 Tokens '+d.total_tokens+' | 未返回用量 '+d.missing_usage+' 次。'+d.cost_note;
+  document.getElementById('aiUsageRecent').innerHTML=(d.recent||[]).map(x=>'<tr><td>'+esc(x.created_at)+'</td><td>'+esc(x.provider)+'</td><td>'+esc(x.model)+'</td><td>'+esc(x.status)+'</td><td>'+esc(x.prompt_tokens??'—')+'</td><td>'+esc(x.completion_tokens??'—')+'</td><td>'+esc(x.total_tokens??'—')+'</td><td>'+esc(x.duration_ms)+' ms</td></tr>').join('')||'<tr><td colspan="8">暂无记录</td></tr>';
+ }catch(e){box.textContent='AI用量读取失败：'+e.message;}
+}
+async function downloadBackup(){
+ const token=document.getElementById('token').value;
+ const msg=document.getElementById('msg');msg.textContent='正在创建数据库备份…';
+ try{
+  const r=await fetch('/api/admin/backup',{headers:{'X-Admin-Token':token}});
+  if(!r.ok){const d=await r.json();throw new Error(d.detail||'备份下载失败');}
+  const blob=await r.blob(), url=URL.createObjectURL(blob), a=document.createElement('a');
+  a.href=url;a.download='ai-document-studio-backup.sqlite3';
+  document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+  msg.textContent='备份已下载。请加密保存，不要上传到公开网盘或Git仓库。';
+ }catch(e){msg.textContent='备份失败：'+e.message;}
+}
+async function verifyBackup(){
+ const token=document.getElementById('token').value;
+ const input=document.getElementById('backupFile');
+ const msg=document.getElementById('msg');
+ if(!input.files||!input.files[0]){msg.textContent='请先选择本地SQLite备份文件。';return;}
+ const form=new FormData();form.append('file',input.files[0]);
+ msg.textContent='正在验证备份，请稍候…';
+ try{
+  const r=await fetch('/api/admin/backup/verify',{method:'POST',headers:{'X-Admin-Token':token},body:form});
+  const d=await r.json();if(!r.ok)throw new Error(d.detail||'验证失败');
+  msg.textContent='验证通过：'+d.orders_count+'条订单、'+d.order_events_count+'条审计事件；完整性检查='+d.integrity_check+'。仅验证，未执行恢复。';
+ }catch(e){msg.textContent='备份验证失败：'+e.message;}
+}
 async function loadOrders(){
  const token=document.getElementById('token').value;
  const msg=document.getElementById('msg');msg.textContent='正在读取订单…';
@@ -449,6 +810,8 @@ async function loadOrders(){
   <button onclick="showEvents('${esc(o.order_no)}')">审计记录</button>
   ${o.has_output ? '<button onclick="downloadDraft(\''+esc(o.order_no)+'\')">下载初稿</button>' : ''}</td></tr>`).join('')||'<tr><td colspan="9">目前还没有订单</td></tr>';
   msg.textContent='已加载 '+d.orders.length+' 条订单。';
+  loadMetrics();
+  loadAIUsage();
  }catch(e){msg.textContent='失败：'+e.message;}
 }
 async function generateDraft(no){

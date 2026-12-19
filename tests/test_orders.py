@@ -1,6 +1,7 @@
 import os
 import sys
 import tempfile
+import pytest
 from pathlib import Path
 
 # Ensure the repository root is importable when pytest collects this file.
@@ -22,7 +23,7 @@ def test_health_reports_v060():
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
-    assert response.json()["version"] == "0.8.3"
+    assert response.json()["version"] == "0.8.7"
 
 
 def test_customer_can_submit_order():
@@ -66,6 +67,27 @@ def test_admin_can_list_and_update_order():
     assert listed.status_code == 200
     assert any(order["order_no"] == order_no for order in listed.json()["orders"])
 
+    blocked = client.post(
+        f"/api/admin/orders/{order_no}/update",
+        headers=headers,
+        data={
+            "status": "已完成",
+            "revenue": "19.9",
+            "api_cost": "0.01",
+            "labor_cost": "2",
+        },
+    )
+    assert blocked.status_code == 409
+
+    from orders import connect_db
+    with connect_db() as conn:
+        conn.execute(
+            "UPDATE orders SET output_blob=?, output_filename=?, output_mime=? WHERE order_no=?",
+            (b"test-artifact", "test.docx",
+             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+             order_no),
+        )
+        conn.commit()
     updated = client.post(
         f"/api/admin/orders/{order_no}/update",
         headers=headers,
@@ -243,13 +265,9 @@ def test_customer_token_status_and_delivery_gate():
         headers=headers,
         data={"status": "已完成", "revenue": "19.9", "api_cost": "0.01", "labor_cost": "1"},
     )
-    assert admin_update.status_code == 200
-    # No output file exists yet, so completion alone must not create a downloadable file.
-    status_after = client.get(f"/api/orders/{order_no}", headers={"X-Customer-Token": token})
-    assert status_after.status_code == 200
-    assert status_after.json()["delivery_available"] is False
+    assert admin_update.status_code == 409
 
-    # Simulate an approved output artifact to verify the customer download gate.
+    # Simulate an approved output artifact, then allow completion.
     from orders import connect_db
     with connect_db() as conn:
         conn.execute(
@@ -259,6 +277,12 @@ def test_customer_token_status_and_delivery_gate():
              order_no),
         )
         conn.commit()
+    admin_update = client.post(
+        f"/api/admin/orders/{order_no}/update",
+        headers=headers,
+        data={"status": "已完成", "revenue": "19.9", "api_cost": "0.01", "labor_cost": "1"},
+    )
+    assert admin_update.status_code == 200
     ready = client.get(f"/api/orders/{order_no}", headers={"X-Customer-Token": token})
     assert ready.json()["delivery_available"] is True
     delivered = client.get(f"/api/orders/{order_no}/download", headers={"X-Customer-Token": token})
@@ -470,3 +494,324 @@ def test_ai_environment_limits_are_safely_bounded(monkeypatch):
     assert main.bounded_int_env("AI_MAX_CONCURRENT_REQUESTS", 2, 1, 4) == 4
     monkeypatch.setenv("AI_MAX_TOKENS", "1")
     assert main.bounded_int_env("AI_MAX_TOKENS", 6000, 256, 6000) == 256
+
+
+
+def test_admin_database_backup_is_authenticated_and_valid_sqlite():
+    unauthorized = client.get("/api/admin/backup")
+    assert unauthorized.status_code == 401
+
+    response = client.get(
+        "/api/admin/backup",
+        headers={"X-Admin-Token": "test-admin-token"},
+    )
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["content-type"] == "application/vnd.sqlite3"
+
+    import sqlite3
+    snapshot = sqlite3.connect(":memory:")
+    snapshot.deserialize(response.content)
+    tables = {
+        row[0]
+        for row in snapshot.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )
+    }
+    assert "orders" in tables
+    assert "order_events" in tables
+    integrity = snapshot.execute("PRAGMA integrity_check").fetchone()[0]
+    assert integrity == "ok"
+    snapshot.close()
+
+
+def test_admin_cannot_mark_order_delivered_without_file():
+    created = client.post(
+        "/api/orders",
+        data={
+            "customer_name": "状态保护测试",
+            "contact": "status@example.com",
+            "service_type": "Word文档",
+            "title": "状态保护",
+            "requirements": "验证无文件订单不能完成。",
+        },
+    ).json()
+    headers = {"X-Admin-Token": "test-admin-token"}
+    for target_status in ("待交付", "已完成"):
+        response = client.post(
+            f"/api/admin/orders/{created['order_no']}/update",
+            headers=headers,
+            data={"status": target_status, "revenue": "0", "api_cost": "0", "labor_cost": "0"},
+        )
+        assert response.status_code == 409
+
+
+def test_admin_rejects_non_finite_financial_values():
+    created = client.post(
+        "/api/orders",
+        data={
+            "customer_name": "金额边界测试",
+            "contact": "money@example.com",
+            "service_type": "Word文档",
+            "title": "金额边界",
+            "requirements": "验证NaN和无穷大不能写入财务字段。",
+        },
+    ).json()
+    headers = {"X-Admin-Token": "test-admin-token"}
+    for amount in ("nan", "inf", "-inf"):
+        response = client.post(
+            f"/api/admin/orders/{created['order_no']}/update",
+            headers=headers,
+            data={"status": "待处理", "revenue": amount, "api_cost": "0", "labor_cost": "0"},
+        )
+        assert response.status_code == 400
+
+
+def test_office_package_validator_rejects_corrupt_and_oversized_files(monkeypatch):
+    import io
+    import zipfile
+    from orders import validate_office_package
+
+    valid = io.BytesIO()
+    with zipfile.ZipFile(valid, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", "<document/>")
+    validate_office_package(valid.getvalue(), "docx")
+
+    with pytest.raises(ValueError):
+        validate_office_package(b"not-a-zip", "docx")
+
+    monkeypatch.setenv("ORDER_OUTPUT_MAX_BYTES", "1048576")
+    with pytest.raises(ValueError):
+        validate_office_package(b"x" * (1024 * 1024 + 1), "docx")
+
+
+def test_admin_metrics_are_authenticated_and_reflect_recorded_amounts():
+    headers = {"X-Admin-Token": "test-admin-token"}
+    unauthorized = client.get("/api/admin/metrics")
+    assert unauthorized.status_code == 401
+
+    before = client.get("/api/admin/metrics", headers=headers)
+    assert before.status_code == 200
+    previous = before.json()
+
+    created = client.post(
+        "/api/orders",
+        data={
+            "customer_name": "经营统计测试",
+            "contact": "metrics@example.com",
+            "service_type": "Word文档",
+            "title": "经营统计",
+            "requirements": "验证后台经营数据汇总。",
+        },
+    ).json()
+    updated = client.post(
+        f"/api/admin/orders/{created['order_no']}/update",
+        headers=headers,
+        data={"status": "待处理", "revenue": "10", "api_cost": "2", "labor_cost": "3"},
+    )
+    assert updated.status_code == 200
+
+    after = client.get("/api/admin/metrics", headers=headers)
+    assert after.status_code == 200
+    current = after.json()
+    assert current["orders_total"] == previous["orders_total"] + 1
+    assert abs(current["revenue_recorded"] - previous["revenue_recorded"] - 10) < 0.0001
+    assert abs(current["api_cost_recorded"] - previous["api_cost_recorded"] - 2) < 0.0001
+    assert abs(current["labor_cost_recorded"] - previous["labor_cost_recorded"] - 3) < 0.0001
+    assert abs(current["net_profit_recorded"] - previous["net_profit_recorded"] - 5) < 0.0001
+
+
+def test_admin_page_exposes_backup_and_metrics_controls():
+    page = client.get("/orders/admin")
+    assert page.status_code == 200
+    assert "downloadBackup()" in page.text
+    assert "verifyBackup()" in page.text
+    assert "loadMetrics()" in page.text
+    assert "loadAIUsage()" in page.text
+    assert "aiUsageRecent" in page.text
+
+
+
+def test_admin_backup_verification_checks_snapshot_without_restoring():
+    headers = {"X-Admin-Token": "test-admin-token"}
+    snapshot = client.get("/api/admin/backup", headers=headers)
+    assert snapshot.status_code == 200
+
+    unauthorized = client.post(
+        "/api/admin/backup/verify",
+        files={"file": ("backup.sqlite3", snapshot.content, "application/octet-stream")},
+    )
+    assert unauthorized.status_code == 401
+
+    verified = client.post(
+        "/api/admin/backup/verify",
+        headers=headers,
+        files={"file": ("backup.sqlite3", snapshot.content, "application/octet-stream")},
+    )
+    assert verified.status_code == 200
+    data = verified.json()
+    assert data["valid"] is True
+    assert data["integrity_check"] == "ok"
+    assert data["orders_count"] >= 0
+    assert data["order_events_count"] >= 0
+    assert data["restore_performed"] is False
+
+
+def test_admin_backup_verification_rejects_invalid_sqlite():
+    response = client.post(
+        "/api/admin/backup/verify",
+        headers={"X-Admin-Token": "test-admin-token"},
+        files={"file": ("not-a-database.sqlite3", b"not sqlite", "application/octet-stream")},
+    )
+    assert response.status_code == 400
+
+
+
+def test_backup_verification_endpoint_has_upload_rate_limit():
+    from security import PublicRateLimitMiddleware
+
+    bucket_name, rule = PublicRateLimitMiddleware.rule_for("/api/admin/backup/verify")
+    assert bucket_name == "/api/admin/backup/verify"
+    assert rule == (2, 600)
+
+
+def test_admin_ai_usage_requires_token_and_reports_token_telemetry():
+    from orders import record_ai_usage
+
+    denied = client.get("/api/admin/ai-usage")
+    assert denied.status_code == 401
+
+    record_ai_usage(
+        provider="api.example.test",
+        model="test-model",
+        status="success",
+        usage={"prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20},
+        duration_ms=321,
+    )
+    record_ai_usage(
+        provider="api.example.test",
+        model="test-model",
+        status="failed",
+        usage=None,
+        duration_ms=100,
+    )
+    response = client.get(
+        "/api/admin/ai-usage",
+        headers={"X-Admin-Token": "test-admin-token"},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["requests_total"] == 2
+    assert data["successful_requests"] == 1
+    assert data["failed_requests"] == 1
+    assert data["prompt_tokens"] == 12
+    assert data["completion_tokens"] == 8
+    assert data["total_tokens"] == 20
+    assert data["missing_usage"] == 1
+    assert data["cost_amount"] is None
+
+
+def test_ai_usage_token_counts_reject_invalid_values():
+    from orders import record_ai_usage
+
+    headers = {"X-Admin-Token": "test-admin-token"}
+    before = client.get("/api/admin/ai-usage", headers=headers).json()
+    record_ai_usage(
+        provider="provider",
+        model="model",
+        status="success",
+        usage={"prompt_tokens": -4, "completion_tokens": "bad", "total_tokens": True},
+    )
+    after = client.get("/api/admin/ai-usage", headers=headers).json()
+    assert after["prompt_tokens"] == before["prompt_tokens"]
+    assert after["completion_tokens"] == before["completion_tokens"]
+    assert after["total_tokens"] == before["total_tokens"]
+    assert after["missing_usage"] == before["missing_usage"] + 1
+
+
+def test_ask_ai_records_provider_usage_without_storing_prompt(monkeypatch):
+    import asyncio
+    import main
+
+    class FakeResponse:
+        status_code = 200
+        content = b'{"ok":true}'
+
+        def json(self):
+            return {
+                "choices": [{"message": {"content": "生成结果"}}],
+                "usage": {"prompt_tokens": 31, "completion_tokens": 17, "total_tokens": 48},
+            }
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, *args, **kwargs):
+            return FakeResponse()
+
+    monkeypatch.setattr(main, "API_KEY", "test-only-key")
+    monkeypatch.setattr(main, "BASE_URL", "https://api.example.test/v1")
+    monkeypatch.setattr(main, "MODEL", "test-model")
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
+
+    result = asyncio.run(main.ask_ai("DO_NOT_STORE_THIS_PROMPT"))
+    assert result == "生成结果"
+
+    data = client.get(
+        "/api/admin/ai-usage",
+        headers={"X-Admin-Token": "test-admin-token"},
+    ).json()
+    event = data["recent"][0]
+    assert event["provider"] == "api.example.test"
+    assert event["model"] == "test-model"
+    assert event["prompt_tokens"] == 31
+    assert event["completion_tokens"] == 17
+    assert event["total_tokens"] == 48
+    assert "DO_NOT_STORE_THIS_PROMPT" not in str(event)
+
+
+def test_ask_ai_records_failure_without_provider_usage(monkeypatch):
+    import asyncio
+    import main
+
+    class FakeResponse:
+        status_code = 503
+        content = b'{"error":"unavailable"}'
+        text = '{"error":"unavailable"}'
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, *args, **kwargs):
+            return FakeResponse()
+
+    monkeypatch.setattr(main, "API_KEY", "test-only-key")
+    monkeypatch.setattr(main, "BASE_URL", "https://api.example.test/v1")
+    monkeypatch.setattr(main, "MODEL", "test-model")
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
+
+    with pytest.raises(ValueError, match="AI服务请求失败"):
+        asyncio.run(main.ask_ai("test prompt"))
+
+    data = client.get(
+        "/api/admin/ai-usage",
+        headers={"X-Admin-Token": "test-admin-token"},
+    ).json()
+    event = data["recent"][0]
+    assert event["status"] == "failed"
+    assert event["usage_source"] == "missing"
