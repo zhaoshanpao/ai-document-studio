@@ -50,7 +50,7 @@ def test_schema_migration_is_idempotent():
         rows = conn.execute(
             "SELECT version FROM schema_migrations ORDER BY version"
         ).fetchall()
-        assert [row[0] for row in rows] == [1]
+        assert [row[0] for row in rows] == [1, 2]
 
 
 def test_newer_schema_version_fails_closed():
@@ -62,5 +62,5 @@ def test_newer_schema_version_fails_closed():
     with pytest.raises(RuntimeError, match="newer than this application supports"):
         apply_schema_migrations()
     with connect_db() as conn:
-        conn.execute("PRAGMA user_version = 1")
+        conn.execute("PRAGMA user_version = 2")
         conn.commit()
