@@ -1,6 +1,10 @@
 import os
+import sys
 import tempfile
 from pathlib import Path
+
+# Ensure the repository root is importable during pytest collection.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
 from fastapi.testclient import TestClient
