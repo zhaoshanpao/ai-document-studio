@@ -108,8 +108,8 @@ def claim_task(worker_id, lease_seconds=DEFAULT_LEASE_SECONDS):
                    locked_at=NULL, locked_by=NULL,
                    available_at=?, last_error=COALESCE(last_error, 'Worker lease expired'),
                    updated_at=?
-               WHERE status='running' AND locked_at <= ?""",
-            (now_s, now_s, _iso(now - timedelta(seconds=lease_seconds))),
+               WHERE status='running' AND lease_expires_at <= ?""",
+            (now_s, now_s, now_s),
         )
         row = conn.execute(
             """SELECT task_id FROM background_tasks
