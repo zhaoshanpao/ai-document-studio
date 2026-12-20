@@ -13,7 +13,7 @@ from fastapi import APIRouter, Header, HTTPException
 from orders import DB_PATH, connect_db, require_admin
 
 router = APIRouter()
-CURRENT_SCHEMA_VERSION = 1
+CURRENT_SCHEMA_VERSION = 2
 
 
 def apply_schema_migrations():
@@ -40,11 +40,40 @@ def apply_schema_migrations():
                  datetime.now(timezone.utc).isoformat(timespec="seconds")),
             )
             conn.execute("PRAGMA user_version = 1")
+            version = 1
+        if version < 2:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS background_tasks (
+                    task_id TEXT PRIMARY KEY,
+                    task_type TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('queued','running','succeeded','failed')),
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    max_attempts INTEGER NOT NULL DEFAULT 3,
+                    available_at TEXT NOT NULL,
+                    locked_at TEXT,
+                    locked_by TEXT,
+                    lease_expires_at TEXT,
+                    idempotency_key TEXT NOT NULL UNIQUE,
+                    last_error TEXT,
+                    result_summary TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_background_tasks_ready ON background_tasks(status, available_at, created_at)")
+            conn.execute(
+                "INSERT OR IGNORE INTO schema_migrations "
+                "(version, description, applied_at) VALUES (?, ?, ?)",
+                (2, "Add idempotent leased background task queue",
+                 datetime.now(timezone.utc).isoformat(timespec="seconds")),
+            )
+            conn.execute("PRAGMA user_version = 2")
         conn.commit()
 
 
 def _table_count(conn, table):
-    allowed = {"orders", "order_events", "ai_usage_events", "schema_migrations"}
+    allowed = {"orders", "order_events", "ai_usage_events", "schema_migrations", "background_tasks"}
     if table not in allowed:
         raise ValueError("Unsupported table")
     exists = conn.execute(
@@ -71,6 +100,7 @@ async def admin_database_health(x_admin_token: str = Header(default="")):
                 "orders": _table_count(conn, "orders"),
                 "order_events": _table_count(conn, "order_events"),
                 "ai_usage_events": _table_count(conn, "ai_usage_events"),
+                "background_tasks": _table_count(conn, "background_tasks"),
             }
         size = path.stat().st_size if path.exists() else 0
         return {
