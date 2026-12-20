@@ -564,6 +564,27 @@ button:disabled {
     padding: 20px;
 }
 
+ 
+.preview-toolbar{display:flex;justify-content:space-between;gap:12px;align-items:center;margin:22px 0 12px;color:#344256}
+.preview-toolbar span{font-size:12px;color:#7b8493}
+.word-paper{max-width:760px;min-height:420px;margin:0 auto;padding:54px 62px;background:#fff;border:1px solid #dfe5ee;border-radius:4px;box-shadow:0 12px 34px rgba(30,50,80,.10);color:#303846;line-height:1.8}
+.word-paper .doc-title{text-align:center;font-size:25px;font-weight:700;color:#1f4e79;margin:12px 0 34px}
+.word-paper h1,.word-paper h2,.word-paper h3{color:#1f4e79;text-indent:0}
+.word-paper p{text-indent:2em;margin:10px 0}
+.word-paper li{margin:6px 0}
+.ppt-slide-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.ppt-slide{aspect-ratio:16/9;min-width:0;overflow:hidden;border-radius:12px;padding:5.5% 6%;display:flex;flex-direction:column;justify-content:center;position:relative;box-shadow:0 8px 22px rgba(20,35,60,.12);background:#0d1930;color:#e3edf8}
+.ppt-slide:before{content:"";position:absolute;left:0;top:0;bottom:0;width:7px;background:#00b4ff}
+.ppt-slide.biz{background:#f5f7fa;color:#26364b}.ppt-slide.academic{background:#f8f9f6;color:#29443f}.ppt-slide.simple{background:#fafafa;color:#333}
+.ppt-slide h3{font-size:clamp(12px,2vw,21px);line-height:1.3;margin:0 0 10px;color:inherit}
+.ppt-slide .slide-kicker{font-size:9px;letter-spacing:1.5px;opacity:.7;margin-bottom:10px}
+.ppt-slide ul{margin:0;padding-left:18px;font-size:clamp(9px,1.15vw,14px);line-height:1.55}
+.ppt-slide li{margin:3px 0}
+.ppt-slide .slide-number{position:absolute;right:12px;bottom:8px;font-size:10px;opacity:.6}
+.ppt-slide.cover{text-align:left}.ppt-slide.cover h3{font-size:clamp(17px,2.7vw,30px);max-width:90%}
+.download-link{display:inline-block;margin-top:10px;padding:10px 16px;border-radius:8px;background:#e8f1ff;color:#1d4ed8;text-decoration:none;font-weight:700}
+@media(max-width:650px){.ppt-slide-grid{grid-template-columns:1fr}.word-paper{padding:28px 22px}.word-paper .doc-title{font-size:21px}}
+
 </style>
 </head>
 
@@ -667,7 +688,7 @@ button:disabled {
     <div class="card" id="wordForm">
         <h2>二、生成Word文档</h2>
 
-        <form action="/generate-docx" method="post">
+        <form id="wordDownloadForm">
 
             <label>文档标题</label>
             <input name="title" placeholder="请输入文档标题" required>
@@ -675,33 +696,44 @@ button:disabled {
             <label>文档内容</label>
             <textarea name="content" placeholder="可以直接输入内容，也可以使用上方AI生成内容" required></textarea>
 
-            <button type="submit">下载Word文档</button>
-
+            <button type="button" onclick="previewWord()">预览Word排版</button>
+            <button type="submit" class="secondary">生成并下载Word</button>
         </form>
+        <div id="wordPreviewArea" style="display:none">
+            <div class="preview-toolbar"><b>Word版式预览</b><span id="wordPreviewMeta"></span></div>
+            <div id="wordPaper" class="word-paper"></div>
+            <p class="hint">网页预览用于检查标题层级和段落排版；最终分页以下载的DOCX在Word/WPS中的显示为准。</p>
+        </div>
+        <div id="wordDownloadStatus" class="status" aria-live="polite"></div>
     </div>
 
 
     <div class="card">
         <h2>三、生成PPT</h2>
 
-        <form action="/generate-pptx" method="post">
+        <form id="pptForm">
 
             <label>PPT标题</label>
             <input name="title" placeholder="请输入PPT标题" required>
 
             <label>PPT内容</label>
-            <textarea name="content" placeholder="请输入PPT内容，每段内容可以用空行分隔" required></textarea>
+            <textarea name="content" placeholder="请输入内容；也可以先写主题和核心要求，AI会自动规划页面" required></textarea>
             <label>PPT设计风格</label>
-<select name="style">
-    <option value="科技风">科技风</option>
-    <option value="商务风">商务风</option>
-    <option value="学术风">学术风</option>
-    <option value="简约风">简约风</option>
-</select>
+            <select name="style">
+                <option value="科技风">科技风</option>
+                <option value="商务风">商务风</option>
+                <option value="学术风">学术风</option>
+                <option value="简约风">简约风</option>
+            </select>
 
-            <button type="submit" class="secondary">下载PPT</button>
-
+            <button type="button" onclick="previewPPT()">先生成PPT预览</button>
+            <button type="submit" class="secondary">生成并下载PPT</button>
         </form>
+        <div id="pptPreviewArea" style="display:none">
+            <div class="preview-toolbar"><b>PPT逐页预览</b><span id="pptPreviewMeta"></span></div>
+            <div id="pptSlideGrid" class="ppt-slide-grid"></div>
+        </div>
+        <div id="pptDownloadStatus" class="status" aria-live="polite"></div>
     </div>
 
 
@@ -1023,6 +1055,92 @@ async function generateAI() {
     }
 }
 
+
+function safeFileName(name, ext) {
+    const clean = (name || "AI生成文件").replace(/[\\\\/:*?"<>|]/g, "_").trim() || "AI生成文件";
+    return clean + ext;
+}
+function saveBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url; link.download = filename;
+    document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    return url;
+}
+function markdownPreviewHtml(title, content) {
+    return '<div class="doc-title">' + escapeHTML(title) + '</div>' + renderMarkdown(content);
+}
+function previewWord() {
+    const form = document.getElementById("wordDownloadForm");
+    const title = form.elements.title.value.trim();
+    const content = form.elements.content.value.trim();
+    if (!title || !content) { alert("请先填写文档标题和内容"); return; }
+    document.getElementById("wordPaper").innerHTML = markdownPreviewHtml(title, content);
+    document.getElementById("wordPreviewMeta").textContent = content.length + " 字符 · A4风格预览";
+    document.getElementById("wordPreviewArea").style.display = "block";
+    document.getElementById("wordPreviewArea").scrollIntoView({behavior:"smooth",block:"start"});
+}
+document.getElementById("wordDownloadForm").addEventListener("submit", async function(e) {
+    e.preventDefault();
+    const form=this, button=form.querySelector('button[type="submit"]'), status=document.getElementById("wordDownloadStatus");
+    if (!form.reportValidity()) return;
+    button.disabled=true; status.textContent="正在生成DOCX文件…";
+    try {
+        const response=await fetch("/generate-docx",{method:"POST",body:new FormData(form)});
+        if(!response.ok){let d={};try{d=await response.json()}catch(_){} throw new Error(d.detail||"Word生成失败");}
+        const blob=await response.blob();
+        const filename=safeFileName(form.elements.title.value,".docx");
+        saveBlob(blob,filename);
+        status.innerHTML="";
+        status.append(document.createTextNode("已生成：" + filename + " · " + (blob.size/1024).toFixed(1) + " KB "));
+        const link=document.createElement("a");link.href=URL.createObjectURL(blob);link.download=filename;link.className="download-link";link.textContent="再次下载Word";status.appendChild(link);
+    } catch(err){status.textContent="下载失败："+err.message;}
+    finally{button.disabled=false;}
+});
+function pptSlideHtml(slide,index,style,total) {
+    const themeClass=style==="商务风"?"biz":style==="学术风"?"academic":style==="简约风"?"simple":"";
+    const points=(slide.points||[]).map(p=>"<li>"+escapeHTML(String(p))+"</li>").join("");
+    const cover=index===0||slide.type==="cover";
+    return '<article class="ppt-slide '+themeClass+(cover?' cover':'')+'"><div class="slide-kicker">'+(cover?'PRESENTATION':'AI DOCUMENT STUDIO')+'</div><h3>'+escapeHTML(slide.title||"")+'</h3>'+(slide.subtitle?'<p>'+escapeHTML(slide.subtitle)+'</p>':'')+(points?'<ul>'+points+'</ul>':'')+'<span class="slide-number">'+(index+1)+' / '+total+'</span></article>';
+}
+async function previewPPT() {
+    const form=document.getElementById("pptForm"), button=form.querySelector('button[onclick="previewPPT()"]'), area=document.getElementById("pptPreviewArea"), meta=document.getElementById("pptPreviewMeta");
+    if(!form.reportValidity()) return;
+    button.disabled=true;meta.textContent="AI正在规划页面…";
+    try{
+        const response=await fetch("/api/preview-pptx",{method:"POST",body:new FormData(form)});
+        const data=await response.json();
+        if(!response.ok||!data.success) throw new Error(data.detail||"预览生成失败");
+        document.getElementById("pptSlideGrid").innerHTML=data.slides.map((s,i)=>pptSlideHtml(s,i,data.style,data.slides.length)).join("");
+        window.lastPptPreview={title:form.elements.title.value.trim(),content:form.elements.content.value.trim(),style:form.elements.style.value,slides:data.slides};
+        meta.textContent=data.slides.length+" 页 · "+data.style+" · 下载将沿用本次预览";
+        area.style.display="block";area.scrollIntoView({behavior:"smooth",block:"start"});
+    }catch(err){meta.textContent="";alert("PPT预览失败："+err.message);}
+    finally{button.disabled=false;}
+}
+document.getElementById("pptForm").addEventListener("submit",async function(e){
+    e.preventDefault();
+    const form=this,button=form.querySelector('button[type="submit"]'),status=document.getElementById("pptDownloadStatus");
+    if(!form.reportValidity())return;
+    button.disabled=true;status.textContent="正在生成PPT，请稍候…";
+    try{
+        const payload=new FormData(form);
+        const cached=window.lastPptPreview;
+        if(cached && cached.title===form.elements.title.value.trim() && cached.content===form.elements.content.value.trim() && cached.style===form.elements.style.value){
+            payload.append("slides_json",JSON.stringify(cached.slides));
+        }
+        const response=await fetch("/generate-pptx",{method:"POST",body:payload});
+        if(!response.ok){let d={};try{d=await response.json()}catch(_){}throw new Error(d.detail||"PPT生成失败");}
+        const blob=await response.blob(),filename=safeFileName(form.elements.title.value,".pptx");
+        saveBlob(blob,filename);
+        status.innerHTML="";
+        status.append(document.createTextNode("已生成："+filename+" · "+(blob.size/1024).toFixed(1)+" KB "));
+        const link=document.createElement("a");link.href=URL.createObjectURL(blob);link.download=filename;link.className="download-link";link.textContent="再次下载PPT";status.appendChild(link);
+    }catch(err){status.textContent="下载失败："+err.message;}
+    finally{button.disabled=false;}
+});
+
 </script>
 
 </body>
@@ -1325,11 +1443,34 @@ async def generate_docx(
 # PPT生成接口
 # -----------------------------
 
+# Visual preview endpoint; final export reuses the confirmed slide JSON when supplied.
+@app.post("/api/preview-pptx")
+async def preview_pptx(
+    title: str = Form(...),
+    content: str = Form(...),
+    style: str = Form("科技风")
+):
+    title = title.strip()
+    content = content.strip()
+    if not title or len(title) > 200:
+        return JSONResponse(status_code=400, content={"success": False, "detail": "PPT标题不能为空且不能超过200字"})
+    if not content or len(content) > 20000:
+        return JSONResponse(status_code=400, content={"success": False, "detail": "PPT内容不能为空且不能超过20000字"})
+    if style not in {"科技风", "商务风", "学术风", "简约风"}:
+        style = "科技风"
+    try:
+        slides = await plan_ppt(title, content, style)
+        return {"success": True, "title": title, "style": style, "slides": slides}
+    except Exception as exc:
+        print(f"PPT预览生成失败：{type(exc).__name__}: {exc}", flush=True)
+        return JSONResponse(status_code=500, content={"success": False, "detail": "PPT预览生成失败，请稍后重试"})
+
 @app.post("/generate-pptx")
 async def generate_pptx(
     title: str = Form(...),
     content: str = Form(...),
-    style: str = Form("科技风")
+    style: str = Form("科技风"),
+    slides_json: str = Form("")
 ):
     from io import BytesIO
 
@@ -1342,8 +1483,33 @@ async def generate_pptx(
     if style not in {"科技风", "商务风", "学术风", "简约风"}:
         style = "科技风"
 
-    # 1. 调用AI规划PPT
-    slides_data = await plan_ppt(title, content, style)
+    # 1. 优先使用用户刚刚确认过的预览页面，确保预览与下载一致
+    if isinstance(slides_json, str) and slides_json.strip():
+        try:
+            raw_slides = json.loads(slides_json)
+            if not isinstance(raw_slides, list) or not raw_slides or len(raw_slides) > 15:
+                raise ValueError("PPT预览数据无效")
+            slides_data = []
+            for item in raw_slides:
+                if not isinstance(item, dict):
+                    continue
+                slide_title = str(item.get("title", "")).strip()
+                raw_points = item.get("points", [])
+                if not slide_title or not isinstance(raw_points, list):
+                    continue
+                slides_data.append({
+                    "type": str(item.get("type", "content")),
+                    "title": slide_title[:80],
+                    "subtitle": str(item.get("subtitle", ""))[:200],
+                    "points": [str(p).strip()[:500] for p in raw_points[:6] if str(p).strip()]
+                })
+            if not slides_data:
+                raise ValueError("PPT预览数据为空")
+            slides_data[0]["type"] = "cover"
+        except (json.JSONDecodeError, TypeError, ValueError):
+            return JSONResponse(status_code=400, content={"success": False, "detail": "PPT预览已失效，请重新生成预览"})
+    else:
+        slides_data = await plan_ppt(title, content, style)
 
     # 2. 设置PPT页面
     prs = Presentation()
