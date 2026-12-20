@@ -5,21 +5,27 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 _test_dir = tempfile.TemporaryDirectory()
-os.environ["ORDERS_DB_PATH"] = str(Path(_test_dir.name) / "queue-test.sqlite3")
 os.environ["ADMIN_TOKEN"] = "queue-test-admin"
 
 import orders as orders_module
-orders_module.DB_PATH = str(Path(_test_dir.name) / "isolated-queue.sqlite3")
+_original_db_path = orders_module.DB_PATH
+_queue_db_path = str(Path(_test_dir.name) / "isolated-queue.sqlite3")
 
 from db_admin import apply_schema_migrations
 from orders import connect_db
-from task_queue import (
-    enqueue_task, claim_task, complete_task, fail_task,
-)
+from task_queue import enqueue_task, claim_task, complete_task, fail_task
 
 
 def setup_module():
+    # Switch databases only while these tests execute. Never mutate the shared
+    # application DB_PATH during pytest collection.
+    orders_module.DB_PATH = _queue_db_path
     apply_schema_migrations()
+
+
+def teardown_module():
+    orders_module.DB_PATH = _original_db_path
+    _test_dir.cleanup()
 
 
 def setup_function():
