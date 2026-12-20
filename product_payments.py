@@ -6,11 +6,12 @@ independently verified the actual incoming payment can mark an order paid.
 import hashlib
 import os
 import secrets
+import sqlite3
 from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Header, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
 from orders import connect_db, require_admin
@@ -45,6 +46,22 @@ def init_product_payment_db():
         conn.execute("""
             CREATE INDEX IF NOT EXISTS idx_product_payment_status
             ON product_payment_orders(status, created_at)
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS product_generation_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                order_no TEXT NOT NULL,
+                product TEXT NOT NULL,
+                title TEXT NOT NULL,
+                output_blob BLOB NOT NULL,
+                output_filename TEXT NOT NULL,
+                output_mime TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_product_generation_order
+            ON product_generation_history(order_no, created_at)
         """)
         conn.commit()
 
@@ -99,6 +116,72 @@ def mark_product_order_used(product: str, token: str):
             (datetime.now(timezone.utc).isoformat(timespec="seconds"), token_hash(token), product),
         )
         conn.commit()
+
+
+def record_product_generation(product: str, token: str, title: str, filename: str, mime: str, blob: bytes):
+    """Persist a successful generated artifact against its paid product order."""
+    digest = token_hash(token)
+    with connect_db() as conn:
+        row = conn.execute(
+            "SELECT order_no FROM product_payment_orders WHERE customer_token_hash=? AND product=?",
+            (digest, product),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="关联产品订单不存在")
+        conn.execute(
+            """INSERT INTO product_generation_history
+               (order_no, product, title, output_blob, output_filename, output_mime, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (row["order_no"], product, str(title)[:200], sqlite3.Binary(blob),
+             str(filename)[:240], str(mime)[:160],
+             datetime.now(timezone.utc).isoformat(timespec="seconds")),
+        )
+        conn.commit()
+
+
+@router.get("/api/product-history")
+async def list_product_history(x_product_token: str = Header(default="")):
+    if not x_product_token:
+        raise HTTPException(status_code=401, detail="缺少历史记录查询凭证")
+    digest = token_hash(x_product_token)
+    with connect_db() as conn:
+        rows = conn.execute(
+            """SELECT h.id, h.order_no, h.product, h.title, h.output_filename,
+                      h.output_mime, h.created_at, p.amount, p.status AS order_status
+               FROM product_generation_history h
+               JOIN product_payment_orders p ON p.order_no=h.order_no
+               WHERE p.customer_token_hash=?
+               ORDER BY h.id DESC LIMIT 100""",
+            (digest,),
+        ).fetchall()
+    return {"success": True, "history": [dict(row) for row in rows]}
+
+
+@router.get("/api/product-history/{history_id}/download")
+async def download_product_history(history_id: int, x_product_token: str = Header(default="")):
+    if not x_product_token:
+        raise HTTPException(status_code=401, detail="缺少历史记录查询凭证")
+    digest = token_hash(x_product_token)
+    with connect_db() as conn:
+        row = conn.execute(
+            """SELECT h.output_blob, h.output_filename, h.output_mime
+               FROM product_generation_history h
+               JOIN product_payment_orders p ON p.order_no=h.order_no
+               WHERE h.id=? AND p.customer_token_hash=?""",
+            (history_id, digest),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="历史文件不存在或查询凭证无效")
+    from urllib.parse import quote
+    return Response(
+        content=row["output_blob"],
+        media_type=row["output_mime"],
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(row['output_filename'])}",
+            "Cache-Control": "no-store",
+            "Pragma": "no-cache",
+        },
+    )
 
 
 def require_customer_order(order_no: str, token: str):
