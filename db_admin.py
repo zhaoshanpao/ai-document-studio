@@ -73,7 +73,7 @@ def apply_schema_migrations():
 
 
 def _table_count(conn, table):
-    allowed = {"orders", "order_events", "ai_usage_events", "schema_migrations"}
+    allowed = {"orders", "order_events", "ai_usage_events", "schema_migrations", "background_tasks"}
     if table not in allowed:
         raise ValueError("Unsupported table")
     exists = conn.execute(
@@ -100,6 +100,7 @@ async def admin_database_health(x_admin_token: str = Header(default="")):
                 "orders": _table_count(conn, "orders"),
                 "order_events": _table_count(conn, "order_events"),
                 "ai_usage_events": _table_count(conn, "ai_usage_events"),
+                "background_tasks": _table_count(conn, "background_tasks"),
             }
         size = path.stat().st_size if path.exists() else 0
         return {
