@@ -8,6 +8,9 @@ _test_dir = tempfile.TemporaryDirectory()
 os.environ["ORDERS_DB_PATH"] = str(Path(_test_dir.name) / "queue-test.sqlite3")
 os.environ["ADMIN_TOKEN"] = "queue-test-admin"
 
+import orders as orders_module
+orders_module.DB_PATH = str(Path(_test_dir.name) / "isolated-queue.sqlite3")
+
 from db_admin import apply_schema_migrations
 from orders import connect_db
 from task_queue import (
