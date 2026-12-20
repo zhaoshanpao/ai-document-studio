@@ -20,7 +20,7 @@ from security import PublicRateLimitMiddleware
 from customer_page import router as customer_page_router
 
 
-app = FastAPI(title="AI文档工作室", version="0.8.8")
+app = FastAPI(title="AI文档工作室", version="0.9.0")
 app.include_router(orders_router)
 app.include_router(customer_page_router)
 app.include_router(db_admin_router)
@@ -1037,7 +1037,7 @@ async def home():
 async def health():
     return {
         "status": "ok",
-        "version": "0.8.8",
+        "version": "0.9.0",
         "ai_api_configured": bool(API_KEY),
         "model": MODEL,
         "ai_limits": {"max_prompt_chars": AI_MAX_PROMPT_CHARS, "max_tokens": AI_MAX_TOKENS, "max_concurrent_requests": AI_MAX_CONCURRENT_REQUESTS}
