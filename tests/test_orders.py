@@ -655,6 +655,9 @@ def test_admin_backup_verification_checks_snapshot_without_restoring():
     assert data["integrity_check"] == "ok"
     assert data["orders_count"] >= 0
     assert data["order_events_count"] >= 0
+    assert data["ai_usage_events_count"] >= 0
+    assert data["orders_with_output_files_count"] >= 0
+    assert data["schema_version"] >= 1
     assert data["restore_performed"] is False
 
 
@@ -666,6 +669,24 @@ def test_admin_backup_verification_rejects_invalid_sqlite():
     )
     assert response.status_code == 400
 
+
+
+def test_admin_backup_verification_rejects_incomplete_schema(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "incomplete.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE orders (order_no TEXT, status TEXT)")
+        db.execute("CREATE TABLE order_events (order_no TEXT)")
+        db.commit()
+
+    response = client.post(
+        "/api/admin/backup/verify",
+        headers={"X-Admin-Token": "test-admin-token"},
+        files={"file": ("incomplete.sqlite3", path.read_bytes(), "application/octet-stream")},
+    )
+    assert response.status_code == 400
+    assert "必要" in response.json()["detail"]
 
 
 def test_backup_verification_endpoint_has_upload_rate_limit():
