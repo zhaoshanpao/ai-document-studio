@@ -2098,15 +2098,43 @@ async def generate_pptx(
                 if subtitle: add_text(slide, subtitle, 0.98, 4.15, 8.7, 0.75, 16, theme["text"])
                 add_shape(slide, MSO_SHAPE.RECTANGLE, 0.95, 5.65, 0.75 + design_variant * 0.4, 0.055, theme["accent"])
         elif slide_type == "summary":
-            add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 13.333, 7.5, theme["bg"])
-            add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 0.20, 7.5, theme["accent"])
-            add_text(slide, "KEY TAKEAWAYS", 0.9, 0.72, 8.0, 0.4, 13, theme["accent"], True)
-            add_text(slide, slide_title, 0.9, 1.32, 11.4, 0.9, 30, theme["title"], True)
-            for j, point in enumerate(points[:4]):
-                y = 2.55 + j * 0.92
-                add_shape(slide, MSO_SHAPE.ROUNDED_RECTANGLE, 0.95, y, 11.35, 0.70, theme["card"], theme["accent"])
-                add_text(slide, f"0{j+1}", 1.16, y + 0.08, 0.55, 0.48, 15, theme["accent"], True)
-                add_text(slide, point, 1.90, y + 0.06, 10.0, 0.52, 16, theme["text"])
+            # 总结页保留前面绘制的风格背景，并按风格使用不同的信息组织方式
+            add_text(slide, "KEY TAKEAWAYS" if style != "学术风" else "研究结论", 0.9, 0.58, 8.0, 0.35, 11, theme["accent"], True)
+            add_text(slide, slide_title, 0.9, 1.05, 11.4, 0.82, 28, theme["title"], True)
+            if style == "科技风":
+                # 控制台式纵向结论列表 + 右侧状态轨道
+                rail = add_shape(slide, MSO_SHAPE.RECTANGLE, 10.75, 2.25, 1.65, 3.9, theme["card"], theme["muted"])
+                for j, point in enumerate(points[:4]):
+                    y = 2.35 + j * 0.91
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 0.95, y, 9.15, 0.68, theme["card"], theme["muted"])
+                    add_text(slide, f"0{j+1} / DATA", 1.16, y+0.08, 1.45, 0.45, 10, theme["accent"], True)
+                    add_text(slide, point, 2.65, y+0.06, 7.15, 0.52, 14, theme["text"])
+                    add_shape(slide, MSO_SHAPE.OVAL, 11.28, y+0.22, 0.16, 0.16, theme["accent"])
+            elif style == "商务风":
+                # 管理咨询式2×2重点结论版面
+                for j, point in enumerate(points[:4]):
+                    x = 0.95 + (j % 2) * 5.85
+                    y = 2.35 + (j // 2) * 1.85
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, x, y, 5.45, 1.48, theme["card"])
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, x, y, 0.10, 1.48, theme["accent"])
+                    add_text(slide, f"0{j+1}", x+0.30, y+0.18, 0.75, 0.45, 22, theme["accent"], True)
+                    add_text(slide, point, x+1.12, y+0.18, 4.05, 1.08, 16, theme["text"], j == 0)
+            elif style == "学术风":
+                # 期刊论文式发现列表，强调层级与证据陈述
+                for j, point in enumerate(points[:4]):
+                    y = 2.30 + j * 0.96
+                    add_text(slide, f"结论 {j+1}", 1.02, y+0.04, 1.55, 0.42, 12, theme["accent"], True)
+                    add_text(slide, point, 2.70, y, 9.2, 0.62, 15, theme["text"])
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 1.0, y+0.73, 11.25, 0.018, theme["muted"])
+            else:
+                # 极简编辑式大字号序列，弱化卡片和边框
+                for j, point in enumerate(points[:4]):
+                    y = 2.30 + j * 0.98
+                    add_text(slide, f"{j+1:02d}", 1.02, y, 0.75, 0.58, 20, theme["accent"], True)
+                    add_text(slide, point, 2.05, y+0.02, 9.7, 0.58, 17, theme["text"], j == 0)
+                    if j < min(len(points), 4)-1:
+                        add_shape(slide, MSO_SHAPE.RECTANGLE, 2.05, y+0.72, 9.7, 0.012, theme["muted"])
+
         else:
             add_header(slide, index + 1, slide_title)
             if subtitle:
