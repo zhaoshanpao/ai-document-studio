@@ -144,3 +144,12 @@ V0.6 订单中心和 V0.7 客户查询/交付功能正在独立开发分支中�
 
 
 - V0.8.7自动化检查由GitHub Actions执行；只有最新PR提交的CI全部通过后，才考虑后续集成。
+
+
+## V0.8.8 SQLite结构版本与数据库诊断（开发中）
+
+- 新增 SQLite `PRAGMA user_version` schema baseline（当前版本1）和 `schema_migrations`记录表；启动时幂等登记现有订单、审计与AI用量表结构。
+- 如果数据库schema版本高于当前程序支持版本，启动时拒绝继续运行，避免旧程序误操作新结构。
+- 新增管理员鉴权的 `GET /api/admin/db-health`，提供SQLite完整性快速检查、schema版本、journal模式、数据库大小及订单/审计/AI用量记录数。
+- 诊断接口明确显示当前后端仍为SQLite、尚不支持PostgreSQL，并提示普通实例文件系统的持久化风险。
+- 本版本只建立结构版本基线和可观测性，不是完整的逐版本DDL迁移框架，不会自动迁移到PostgreSQL，也不解决Render临时文件系统的数据持久化问题。
