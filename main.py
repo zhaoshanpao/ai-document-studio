@@ -996,6 +996,10 @@ async function refreshProductOrder() {
 async function ensureProductPaid(product,title) {
     const all=readProductOrders();
     let order=all[product];
+    const requestedTitle=(title||"").slice(0,200);
+    if(order && order.title!==requestedTitle){
+        delete all[product];saveProductOrders(all);order=null;
+    }
     if(order){
         try{
             const data=await fetchProductOrderStatus(order);
