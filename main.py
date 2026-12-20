@@ -1081,17 +1081,14 @@ async function optimizeAI(action) {
         academic: "AI正在进行学术化改写……"
     };
 
+    const buttons = document.querySelectorAll(".optimize-tools button");
+    buttons.forEach(button => button.disabled = true);
+    showGenerationProgress(status,"正在检查文章优化订单…");
     let productToken;
     try { productToken = await ensureProductPaid("article", "文章优化 - " + (document.querySelector('#wordForm [name="title"]').value || "未命名")); }
-    catch(error){status.textContent="订单创建失败："+error.message;return;}
-    if(!productToken){status.textContent="请先完成文章优化订单付款，核验通过后再次点击优化。";return;}
-    status.textContent = actionNames[action] || "AI正在优化……";
-
-    const buttons = document.querySelectorAll(
-        ".optimize-tools button"
-    );
-
-    buttons.forEach(button => button.disabled = true);
+    catch(error){status.textContent="订单创建失败："+error.message;buttons.forEach(button=>button.disabled=false);return;}
+    if(!productToken){status.textContent="文章优化订单已创建/待核验，请完成付款并查询到账；核验通过后再次点击优化。";buttons.forEach(button=>button.disabled=false);return;}
+    showGenerationProgress(status,actionNames[action] || "AI正在优化……");
 
     try {
 
@@ -1145,12 +1142,13 @@ async function generateAI() {
         return;
     }
 
+    button.disabled = true;
+    showGenerationProgress(status,"正在检查文章订单…");
     let productToken;
     try { productToken = await ensureProductPaid("article", topic); }
-    catch(error){status.textContent="订单创建失败："+error.message;return;}
-    if(!productToken){status.textContent="文章订单已创建，请按付款指引付款并查询到账；核验通过后再次点击生成。";return;}
+    catch(error){status.textContent="订单创建失败："+error.message;button.disabled=false;return;}
+    if(!productToken){status.textContent="文章订单已创建/待核验，请按付款指引付款并查询到账；核验通过后再次点击生成。";button.disabled=false;return;}
 
-    button.disabled = true;
     showGenerationProgress(status,"AI正在生成文章…");
 
     document.getElementById("previewArea").style.display = "none";
@@ -1233,11 +1231,12 @@ document.getElementById("wordDownloadForm").addEventListener("submit", async fun
     e.preventDefault();
     const form=this, button=form.querySelector('button[type="submit"]'), status=document.getElementById("wordDownloadStatus");
     if (!form.reportValidity()) return;
+    button.disabled=true; showGenerationProgress(status,"正在检查Word订单…");
     let productToken;
     try { productToken = await ensureProductPaid("word", form.elements.title.value.trim()); }
-    catch(error){status.textContent="订单创建失败："+error.message;return;}
-    if(!productToken){status.textContent="Word订单已创建，请付款并查询到账；核验通过后再次点击下载。";return;}
-    button.disabled=true; showGenerationProgress(status,"正在排版并生成Word文档…");
+    catch(error){status.textContent="订单创建失败："+error.message;button.disabled=false;return;}
+    if(!productToken){status.textContent="Word订单已创建/待核验，请付款并查询到账；核验通过后再次点击下载。";button.disabled=false;return;}
+    showGenerationProgress(status,"正在排版并生成Word文档…");
     try {
         const response=await fetch("/generate-docx",{method:"POST",headers:{"X-Product-Token":productToken},body:new FormData(form)});
         if(!response.ok){let d={};try{d=await response.json()}catch(_){} throw new Error(d.detail||"Word生成失败");}
@@ -1260,11 +1259,12 @@ function pptSlideHtml(slide,index,style,total) {
 async function previewPPT() {
     const form=document.getElementById("pptForm"), button=form.querySelector('button[onclick="previewPPT()"]'), area=document.getElementById("pptPreviewArea"), meta=document.getElementById("pptPreviewMeta");
     if(!form.reportValidity()) return;
+    button.disabled=true;showGenerationProgress(meta,"正在检查PPT订单…");
     let productToken;
     try { productToken = await ensureProductPaid("ppt", form.elements.title.value.trim()); }
-    catch(error){meta.textContent="订单创建失败："+error.message;return;}
-    if(!productToken){meta.textContent="PPT订单已创建，请付款并查询到账；核验通过后再次生成预览。";return;}
-    button.disabled=true;showGenerationProgress(meta,"AI正在规划PPT结构与页面…");
+    catch(error){meta.textContent="订单创建失败："+error.message;button.disabled=false;return;}
+    if(!productToken){meta.textContent="PPT订单已创建/待核验，请付款并查询到账；核验通过后再次生成预览。";button.disabled=false;return;}
+    showGenerationProgress(meta,"AI正在规划PPT结构与页面…");
     try{
         const response=await fetch("/api/preview-pptx",{method:"POST",headers:{"X-Product-Token":productToken},body:new FormData(form)});
         const data=await response.json();
@@ -1280,11 +1280,12 @@ document.getElementById("pptForm").addEventListener("submit",async function(e){
     e.preventDefault();
     const form=this,button=form.querySelector('button[type="submit"]'),status=document.getElementById("pptDownloadStatus");
     if(!form.reportValidity())return;
+    button.disabled=true;showGenerationProgress(status,"正在检查PPT订单…");
     let productToken;
     try { productToken = await ensureProductPaid("ppt", form.elements.title.value.trim()); }
-    catch(error){status.textContent="订单创建失败："+error.message;return;}
-    if(!productToken){status.textContent="PPT订单已创建，请付款并查询到账；核验通过后再次点击下载。";return;}
-    button.disabled=true;showGenerationProgress(status,"正在生成PPT文件…");
+    catch(error){status.textContent="订单创建失败："+error.message;button.disabled=false;return;}
+    if(!productToken){status.textContent="PPT订单已创建/待核验，请付款并查询到账；核验通过后再次点击下载。";button.disabled=false;return;}
+    showGenerationProgress(status,"正在生成PPT文件…");
     try{
         const payload=new FormData(form);
         const cached=window.lastPptPreview;
