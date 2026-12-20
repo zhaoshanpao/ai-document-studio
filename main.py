@@ -6,7 +6,7 @@ import time
 from urllib.parse import quote, urlparse
 
 import httpx
-from fastapi import FastAPI, Form
+from fastapi import FastAPI, Form, Header, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from docx import Document
 from docx.shared import Pt, RGBColor
@@ -17,7 +17,7 @@ from orders import router as orders_router, record_ai_usage
 from db_admin import router as db_admin_router
 from task_admin import router as task_admin_router
 from payment_review import router as payment_review_router
-from product_payments import router as product_payments_router
+from product_payments import router as product_payments_router, require_paid_product, mark_product_order_used
 from security import PublicRateLimitMiddleware
 from customer_page import router as customer_page_router
 
@@ -1182,7 +1182,8 @@ async def health():
 async def ai_write(
     topic: str = Form(...),
     requirements: str = Form(""),
-    length: str = Form("1500")
+    length: str = Form("1500"),
+    x_product_token: str = Header(default=""),
 ):
     topic = topic.strip()
     requirements = requirements.strip()
@@ -1210,6 +1211,8 @@ async def ai_write(
     if length not in allowed_lengths:
         length = "1500"
 
+    require_paid_product("article", x_product_token)
+
     prompt = f"""
 请围绕以下主题进行写作：
 
@@ -1232,6 +1235,7 @@ async def ai_write(
 
     try:
         result = await ask_ai(prompt)
+        mark_product_order_used("article", x_product_token)
 
         return {
             "success": True,
@@ -1264,7 +1268,8 @@ async def ai_write(
 @app.post("/ai-optimize")
 async def ai_optimize(
     content: str = Form(...),
-    action: str = Form(...)
+    action: str = Form(...),
+    x_product_token: str = Header(default=""),
 ):
     content = content.strip()
 
@@ -1303,6 +1308,8 @@ async def ai_optimize(
             }
         )
 
+    require_paid_product("article", x_product_token)
+
     prompt = f"""
 请对下面的文章执行指定的优化任务。
 
@@ -1323,6 +1330,7 @@ async def ai_optimize(
 
     try:
         result = await ask_ai(prompt)
+        mark_product_order_used("article", x_product_token)
 
         return {
             "success": True,
@@ -1346,13 +1354,18 @@ async def ai_optimize(
 @app.post("/generate-docx")
 async def generate_docx(
     title: str = Form(...),
-    content: str = Form(...)
+    content: str = Form(...),
+    x_product_token: str = Header(default=""),
+    request: Request = None,
 ):
 
     title = title.strip() or "AI生成文档"
     content = content.strip()
     if len(title) > 200 or not content or len(content) > 50000:
         return JSONResponse(status_code=400, content={"success": False, "detail": "标题最多200字，文档内容需为1至50000字"})
+
+    if request is not None:
+        require_paid_product("word", x_product_token)
 
     doc = Document()
 
@@ -1434,6 +1447,9 @@ async def generate_docx(
 
     filename = clean_filename(title) + ".docx"
 
+    if request is not None:
+        mark_product_order_used("word", x_product_token)
+
     return file_response(
         buffer.getvalue(),
         filename,
@@ -1450,7 +1466,8 @@ async def generate_docx(
 async def preview_pptx(
     title: str = Form(...),
     content: str = Form(...),
-    style: str = Form("科技风")
+    style: str = Form("科技风"),
+    x_product_token: str = Header(default=""),
 ):
     title = title.strip()
     content = content.strip()
@@ -1460,6 +1477,7 @@ async def preview_pptx(
         return JSONResponse(status_code=400, content={"success": False, "detail": "PPT内容不能为空且不能超过20000字"})
     if style not in {"科技风", "商务风", "学术风", "简约风"}:
         style = "科技风"
+    require_paid_product("ppt", x_product_token)
     try:
         slides = await plan_ppt(title, content, style)
         return {"success": True, "title": title, "style": style, "slides": slides}
@@ -1472,7 +1490,9 @@ async def generate_pptx(
     title: str = Form(...),
     content: str = Form(...),
     style: str = Form("科技风"),
-    slides_json: str = Form("")
+    slides_json: str = Form(""),
+    x_product_token: str = Header(default=""),
+    request: Request = None,
 ):
     from io import BytesIO
 
@@ -1484,6 +1504,8 @@ async def generate_pptx(
         return JSONResponse(status_code=400, content={"success": False, "detail": "PPT内容不能为空且不能超过20000字"})
     if style not in {"科技风", "商务风", "学术风", "简约风"}:
         style = "科技风"
+    if request is not None:
+        require_paid_product("ppt", x_product_token)
 
     # 1. 优先使用用户刚刚确认过的预览页面，确保预览与下载一致
     if isinstance(slides_json, str) and slides_json.strip():
@@ -1758,6 +1780,9 @@ async def generate_pptx(
     prs.save(buffer)
 
     filename = clean_filename(title) + ".pptx"
+
+    if request is not None:
+        mark_product_order_used("ppt", x_product_token)
 
     return file_response(
         buffer.getvalue(),
