@@ -1,16 +1,11 @@
-"""Safe, opt-in worker for the V0.9 task queue.
-
-Run locally with: python worker.py --once
-Continuous polling is intentionally opt-in: python worker.py --poll --interval 10
-No handler publishes, sends messages, charges customers, or issues refunds.
-"""
+"""Safe, opt-in worker for controlled background work."""
 import argparse
+import asyncio
 import json
 import os
 import signal
 import socket
 import time
-from datetime import datetime, timezone
 
 from orders import connect_db
 from task_queue import claim_task, complete_task, fail_task
@@ -30,10 +25,9 @@ def _text(value, limit=3000):
 def handle_market_research(payload):
     topic = _text(payload.get("topic"), 300)
     audience = _text(payload.get("audience", "大学生及小微企业客户"), 200)
-    region = _text(payload.get("region", "中国及全球市场"), 200)
+    region = _text(payload.get("region", "中国大陆市场"), 200)
     if not topic:
         raise ValueError("topic_required")
-    # This is a structured research brief, not fabricated live market evidence.
     return (
         f"市场调研任务草案：{topic}\n目标客户：{audience}\n目标市场：{region}\n"
         "待验证事项：客户痛点、竞品价格、购买渠道、交付时效、获客成本。\n"
@@ -60,17 +54,13 @@ def handle_marketing_draft(payload):
 
 def handle_daily_metrics(_payload):
     with connect_db() as conn:
-        orders = conn.execute(
-            "SELECT status, COUNT(*) AS n FROM orders GROUP BY status"
-        ).fetchall()
+        orders = conn.execute("SELECT status, COUNT(*) AS n FROM orders GROUP BY status").fetchall()
         totals = conn.execute(
             "SELECT COUNT(*) AS n, COALESCE(SUM(revenue),0) AS revenue, "
             "COALESCE(SUM(api_cost),0) AS api_cost, "
             "COALESCE(SUM(labor_cost),0) AS labor_cost FROM orders"
         ).fetchone()
-        tasks = conn.execute(
-            "SELECT status, COUNT(*) AS n FROM background_tasks GROUP BY status"
-        ).fetchall()
+        tasks = conn.execute("SELECT status, COUNT(*) AS n FROM background_tasks GROUP BY status").fetchall()
     order_counts = {row["status"]: row["n"] for row in orders}
     task_counts = {row["status"]: row["n"] for row in tasks}
     net = float(totals["revenue"]) - float(totals["api_cost"]) - float(totals["labor_cost"])
@@ -106,11 +96,37 @@ def handle_order_draft(payload):
     )
 
 
+def handle_paid_order_generation(payload):
+    order_no = _text(payload.get("order_no"), 80)
+    if not order_no:
+        raise ValueError("order_no_required")
+    with connect_db() as conn:
+        row = conn.execute(
+            "SELECT payment_status, status FROM orders WHERE order_no=?",
+            (order_no,),
+        ).fetchone()
+    if row is None:
+        raise ValueError("order_not_found")
+    if row["payment_status"] != "confirmed":
+        raise ValueError("payment_not_verified")
+    if row["status"] == "已取消":
+        raise ValueError("order_cancelled")
+
+    # Reuse the existing, quality-checked document-generation path. This worker
+    # only runs after an administrator records independently verified payment.
+    from orders import generate_order_draft
+    result = asyncio.run(generate_order_draft(order_no, os.getenv("ADMIN_TOKEN", "")))
+    if not isinstance(result, dict) or not result.get("success"):
+        raise RuntimeError("order_generation_failed")
+    return f"订单 {order_no} 已生成文件 {result.get('filename', '')}；状态={result.get('status', '')}。"
+
+
 HANDLERS = {
     "market_research": handle_market_research,
     "draft_marketing_post": handle_marketing_draft,
     "daily_metrics_summary": handle_daily_metrics,
     "process_order_draft": handle_order_draft,
+    "generate_paid_order": handle_paid_order_generation,
 }
 
 
@@ -132,7 +148,7 @@ def run_once(worker_id=None):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Safe AI Document Studio task worker")
+    parser = argparse.ArgumentParser(description="AI Document Studio task worker")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--once", action="store_true", help="process at most one task and exit")
     mode.add_argument("--poll", action="store_true", help="poll until stopped")
