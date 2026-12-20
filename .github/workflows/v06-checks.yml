@@ -18,10 +18,13 @@ on:
       - feat/v0.8.8-database-diagnostics
       - feat/v0.8.9-backup-compatibility-checks
       - feat/v0.9.0-cloud-task-queue
+      - feat/v0.9.1-manual-payment-verified-fulfillment
   pull_request:
     branches:
       - main
       - feat/v0.8.9-backup-compatibility-checks
+      - feat/v0.9.0-cloud-task-queue
+      - feat/v0.9.1-manual-payment-verified-fulfillment
       - feature/v0.7-customer-delivery
       - fix/v0.8.2-rate-limit-hardening
       - fix/v0.8.3-ai-cost-guardrails
