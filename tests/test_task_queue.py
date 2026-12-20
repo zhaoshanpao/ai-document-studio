@@ -19,6 +19,12 @@ def setup_module():
     apply_schema_migrations()
 
 
+def setup_function():
+    with connect_db() as conn:
+        conn.execute("DELETE FROM background_tasks")
+        conn.commit()
+
+
 def test_enqueue_is_idempotent_and_payload_is_returned():
     first = enqueue_task("market_research", {"topic": "student document services"}, "same-key")
     second = enqueue_task("market_research", {"topic": "ignored duplicate"}, "same-key")
