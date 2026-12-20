@@ -14,7 +14,7 @@ _worker_db_path = str(Path(_test_dir.name) / "worker-test.sqlite3")
 from orders import connect_db
 from db_admin import apply_schema_migrations
 from task_queue import enqueue_task
-from worker import run_once, handle_marketing_draft, handle_market_research
+from worker import run_once, handle_marketing_draft, handle_market_research, handle_paid_order_generation
 
 
 def setup_module():
@@ -59,3 +59,31 @@ def test_worker_processes_task_and_persists_summary():
 
 def test_worker_returns_false_when_queue_empty():
     assert run_once("empty-worker") is False
+
+
+def _insert_order(order_no, payment_status):
+    with connect_db() as conn:
+        conn.execute(
+            "INSERT INTO orders (order_no, customer_name, contact, service_type, title, requirements, status, created_at, updated_at, payment_status) VALUES (?, '测试客户', 'test@example.com', 'Word文档', '测试主题', '测试需求', '待处理', '2026-12-20T00:00:00+00:00', '2026-12-20T00:00:00+00:00', ?)",
+            (order_no, payment_status),
+        )
+        conn.commit()
+
+
+def test_paid_order_worker_refuses_unverified_payment():
+    _insert_order('ADS-UNPAID', 'unpaid')
+    import pytest
+    with pytest.raises(ValueError, match='payment_not_verified'):
+        handle_paid_order_generation({'order_no': 'ADS-UNPAID'})
+
+
+def test_paid_order_worker_reuses_existing_generation_path(monkeypatch):
+    _insert_order('ADS-PAID', 'confirmed')
+    import orders
+    async def fake_generate(order_no, token):
+        assert order_no == 'ADS-PAID'
+        assert token == 'worker-test-admin'
+        return {'success': True, 'status': '待交付', 'filename': '测试主题.docx'}
+    monkeypatch.setattr(orders, 'generate_order_draft', fake_generate, raising=False)
+    summary = handle_paid_order_generation({'order_no': 'ADS-PAID'})
+    assert '测试主题.docx' in summary
