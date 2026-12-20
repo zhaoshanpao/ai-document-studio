@@ -17,6 +17,7 @@ ALLOWED_TASK_TYPES = {
     "draft_marketing_post",
     "daily_metrics_summary",
     "process_order_draft",
+    "generate_paid_order",
 }
 MAX_PAYLOAD_BYTES = 16 * 1024
 DEFAULT_LEASE_SECONDS = 180
