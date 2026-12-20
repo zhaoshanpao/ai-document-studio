@@ -21,7 +21,7 @@ from security import PublicRateLimitMiddleware
 from customer_page import router as customer_page_router
 
 
-app = FastAPI(title="AI文档工作室", version="0.9.1")
+app = FastAPI(title="AI文档工作室", version="0.9.2")
 app.include_router(orders_router)
 app.include_router(customer_page_router)
 app.include_router(db_admin_router)
@@ -197,15 +197,15 @@ PPT标题：{title}
 
 请遵守以下要求：
 
-1. 根据内容自动决定合理的幻灯片数量，通常为6至12页。
-2. 第一页必须是封面。
-3. 内容按照逻辑划分，避免大段文字堆积。
-4. 每页设置一个清晰的标题。
-5. 每页安排2至5个简洁的要点。
-6. 根据内容安排目录页、章节页、普通内容页和总结页。
-7. 不要编造用户材料中没有依据的数据、研究结果或事实。
-8. 语言专业、简洁，适合正式演示。
-9. 最后一页应当是总结或展望。
+1. 根据主题复杂度生成8至12页，内容不足时宁可精简，不得凑页。
+2. 页面顺序采用“封面—目录/背景—核心分析—案例/方案—总结展望”的叙事结构。
+3. 每页只表达一个核心观点，标题应是结论式标题，而非空泛栏目名。
+4. 每页安排2至4条有信息量的要点，避免整段照搬文章。
+5. 至少安排两种不同内容组织方式：对比、步骤、时间线、问题-方案、案例拆解等；只在材料支持时使用。
+6. 对重要概念给出解释，对方案给出可执行步骤，对结论给出依据。
+7. 不得编造数据、案例、研究结果或来源；缺少依据时明确标注“待补充”。
+8. 语言专业、简洁，适合现场演示；避免机械套话。
+9. 最后一页必须给出有内容的总结与下一步建议。
 
 请严格按照以下JSON格式返回，不要输出Markdown代码块或其他解释：
 
@@ -444,6 +444,8 @@ body {
     color: #697586;
 }
 
+.pricing{margin:0 auto 26px}.pricing-head{display:flex;justify-content:space-between;align-items:center;margin:0 2px 12px;font-weight:700}.pricing-head small,.pricing-note{color:#748094;font-size:12px}.price-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.price-grid article{background:#fff;border:1px solid #e5eaf2;border-radius:14px;padding:18px 16px;box-shadow:0 8px 24px rgba(20,40,80,.045)}.price-grid article.member{background:#172b4d;color:#fff;border-color:#172b4d}.price-grid b,.price-grid strong,.price-grid small{display:block}.price-grid strong{font-size:27px;margin:9px 0 5px;color:#2563eb}.price-grid .member strong{color:#8ec5ff}.price-grid small{font-size:12px;color:#7b8493}.price-grid .member small{color:#d4deed}.pricing-note{margin:10px 2px 0}@media(max-width:760px){.price-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
 .card {
     background: white;
     padding: 28px;
@@ -573,6 +575,12 @@ button:disabled {
         <h1>AI文档工作室</h1>
         <p>让AI帮助你完成写作、Word文档和PPT制作</p>
         <p><a href="/order-status">查询订单进度 / 下载交付文件</a></p>
+        <section class="pricing"><div class="pricing-head"><span>透明定价</span><small>按需选择 · 价格以订单确认为准</small></div><div class="price-grid">
+        <article><b>AI文章生成</b><strong>¥0.10</strong><small>每次生成一篇文章</small></article>
+        <article><b>Word专业文档</b><strong>¥2.90</strong><small>排版优化 · DOCX下载</small></article>
+        <article><b>PPT演示制作</b><strong>¥9.90</strong><small>结构策划 · 视觉排版</small></article>
+        <article class="member"><b>月度会员</b><strong>¥18.90</strong><small>月度权益包，具体额度以会员页说明为准</small></article></div>
+        <p class="pricing-note">当前收款需人工核验到账；价格展示不代表已开通自动扣款或自动续费。</p></section>
     </div>
 
     <div class="card">
@@ -712,7 +720,7 @@ button:disabled {
         <div id="orderStatus" class="status"></div>
     </div>
 \n    <div class="footer">
-        AI文档工作室 V0.8.3 开发版
+        AI文档工作室 V0.9.2 · 智能内容与专业排版
     </div>
 
 </div>
@@ -1039,7 +1047,7 @@ async def home():
 async def health():
     return {
         "status": "ok",
-        "version": "0.8.8",
+        "version": "0.9.2",
         "ai_api_configured": bool(API_KEY),
         "model": MODEL,
         "ai_limits": {"max_prompt_chars": AI_MAX_PROMPT_CHARS, "max_tokens": AI_MAX_TOKENS, "max_concurrent_requests": AI_MAX_CONCURRENT_REQUESTS}
@@ -1228,29 +1236,76 @@ async def generate_docx(
 
     doc = Document()
 
-    # 页面边距
+    # 专业版式：规范页边距、中文字体、标题层级与页眉页脚
     section = doc.sections[0]
-    section.top_margin = Inches(0.9)
-    section.bottom_margin = Inches(0.9)
-    section.left_margin = Inches(1.0)
-    section.right_margin = Inches(1.0)
+    section.top_margin = Inches(0.82)
+    section.bottom_margin = Inches(0.78)
+    section.left_margin = Inches(0.92)
+    section.right_margin = Inches(0.92)
 
-    # 正文默认字体
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
     normal = doc.styles["Normal"]
     normal.font.name = "宋体"
     normal.font.size = Pt(11)
+    normal.font.color.rgb = RGBColor(48, 56, 68)
+    normal.paragraph_format.line_spacing = 1.55
+    normal.paragraph_format.space_after = Pt(7)
+    for style_name, size, color in [("Heading 1", 17, (31, 78, 121)), ("Heading 2", 14, (39, 94, 145)), ("Heading 3", 12, (75, 91, 110))]:
+        st = doc.styles[style_name]
+        st.font.name = "微软雅黑"
+        st.font.size = Pt(size)
+        st.font.bold = True
+        st.font.color.rgb = RGBColor(*color)
+        st.paragraph_format.space_before = Pt(15 if style_name == "Heading 1" else 10)
+        st.paragraph_format.space_after = Pt(7)
+        st.paragraph_format.keep_with_next = True
 
-    # 标题
-    heading = doc.add_heading(title, level=0)
-    heading.alignment = 1
+    # 页眉品牌线与页脚页码
+    header = section.header.paragraphs[0]
+    header.text = "AI DOCUMENT STUDIO  |  智能文档生成"
+    header.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    for run in header.runs:
+        run.font.name = "微软雅黑"
+        run.font.size = Pt(8)
+        run.font.color.rgb = RGBColor(130, 140, 153)
+    footer = section.footer.paragraphs[0]
+    footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    footer.add_run("AI文档工作室  ·  ")
+    field = OxmlElement("w:fldSimple")
+    field.set(qn("w:instr"), "PAGE")
+    footer._p.append(field)
+    for run in footer.runs:
+        run.font.size = Pt(8)
+        run.font.color.rgb = RGBColor(130, 140, 153)
 
-    # 正文Markdown解析
+    # 独立封面标题，正文从新页开始
+    cover = doc.add_paragraph()
+    cover.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    cover.paragraph_format.space_before = Pt(72)
+    cover.paragraph_format.space_after = Pt(28)
+    run = cover.add_run(title)
+    run.bold = True
+    run.font.name = "微软雅黑"
+    run.font.size = Pt(25)
+    run.font.color.rgb = RGBColor(31, 78, 121)
+    divider = doc.add_paragraph()
+    divider.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    run = divider.add_run("━━━━━━━━━━━━━━━━━━━━━━━━")
+    run.font.color.rgb = RGBColor(46, 117, 182)
+    run.font.size = Pt(10)
+    doc.add_page_break()
+
     add_markdown_to_docx(doc, content)
 
-    # 统一设置中文字体
+    # 统一设置中文字体并避免标题与正文孤行
     for paragraph in doc.paragraphs:
         for run in paragraph.runs:
-            run.font.name = "宋体"
+            run.font.name = "宋体" if run.font.size is None or run.font.size.pt <= 11 else "微软雅黑"
+        if paragraph.style and paragraph.style.name.startswith("Heading"):
+            paragraph.paragraph_format.keep_with_next = True
 
     from io import BytesIO
 
@@ -1481,36 +1536,46 @@ async def generate_pptx(
                 theme["accent"]
             )
 
-            # 根据要点数量自动调整布局
-            if len(points) <= 3:
-                card_height = 1.0
-                gap = 0.35
-                start_y = 2.65
-            else:
-                card_height = 0.62
-                gap = 0.2
-                start_y = 2.55
+            # 双栏信息卡片：让页面更有层次，避免整页重复项目符号
+            from pptx.enum.shapes import MSO_SHAPE
+            from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+            count = max(1, min(len(points), 6))
+            columns = 2 if count >= 3 else count
+            rows = (count + columns - 1) // columns
+            card_w = 5.72 if columns == 2 else 11.55
+            card_h = 1.12 if rows >= 3 else (1.42 if rows == 2 else 2.05)
+            gap_x, gap_y = 0.32, 0.22
+            start_x = 0.78
+            start_y = 2.42 if rows >= 3 else 2.72
 
-            for point_index, point in enumerate(points):
-
-                y = start_y + point_index * (
-                    card_height + gap
+            for point_index, point in enumerate(points[:6]):
+                col = point_index % columns
+                row = point_index // columns
+                x = start_x + col * (card_w + gap_x)
+                y = start_y + row * (card_h + gap_y)
+                card = slide.shapes.add_shape(
+                    MSO_SHAPE.ROUNDED_RECTANGLE,
+                    Inches(x), Inches(y), Inches(card_w), Inches(card_h)
                 )
-
-                add_rectangle(
-                    slide,
-                    0.9, y, 0.12, card_height,
-                    theme["accent"]
+                card.fill.solid()
+                card.fill.fore_color.rgb = PPTRGBColor(28, 45, 70) if style == "科技风" else PPTRGBColor(255, 255, 255)
+                card.line.color.rgb = PPTRGBColor(*theme["accent"])
+                marker = slide.shapes.add_shape(
+                    MSO_SHAPE.OVAL,
+                    Inches(x + 0.18), Inches(y + 0.23), Inches(0.42), Inches(0.42)
                 )
-
-                add_text(
-                    slide,
-                    point,
-                    1.25, y + 0.05,
-                    10.9, card_height - 0.05,
-                    18 if len(points) > 3 else 21,
-                    theme["text"]
+                marker.fill.solid()
+                marker.fill.fore_color.rgb = PPTRGBColor(*theme["accent"])
+                marker.line.fill.background()
+                add_text(slide, f"{point_index + 1:02d}", x + 0.205, y + 0.255, 0.36, 0.25, 10, (255, 255, 255), True)
+                box = add_text(
+                    slide, point, x + 0.78, y + 0.14,
+                    card_w - 0.98, card_h - 0.24,
+                    16 if len(point) > 55 else 18, theme["text"]
                 )
+                box.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
+                for paragraph in box.text_frame.paragraphs:
+                    paragraph.alignment = PP_ALIGN.LEFT
 
         # 页码
         add_text(
