@@ -425,14 +425,14 @@ async def customer_order_status(order_no: str, response: Response, x_customer_to
     supplied_hash = hashlib.sha256(supplied.encode("utf-8")).hexdigest()
     with connect_db() as conn:
         row = conn.execute(
-            """SELECT order_no, service_type, title, status, created_at, updated_at,
+            """SELECT order_no, service_type, title, status, payment_status, created_at, updated_at,
                       output_blob, customer_token_hash
                FROM orders WHERE order_no=?""", (order_no,)
         ).fetchone()
     if not row or not row["customer_token_hash"] or not secrets.compare_digest(supplied_hash, row["customer_token_hash"]):
         raise HTTPException(status_code=404, detail="订单不存在或查询凭证无效")
     return {"success": True, "order_no": row["order_no"], "service_type": row["service_type"],
-            "title": row["title"], "status": row["status"], "created_at": row["created_at"],
+            "title": row["title"], "status": row["status"], "payment_status": row["payment_status"], "created_at": row["created_at"],
             "updated_at": row["updated_at"], "delivery_available": row["status"] == "已完成" and bool(row["output_blob"])}
 
 
