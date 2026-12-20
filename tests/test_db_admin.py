@@ -33,8 +33,8 @@ def test_db_health_reports_sqlite_schema_and_counts():
     assert data["backend"] == "sqlite"
     assert data["healthy"] is True
     assert data["integrity_check"] == "ok"
-    assert data["schema_version"] == 2
-    assert data["supported_schema_version"] == 2
+    assert data["schema_version"] == 3
+    assert data["supported_schema_version"] == 3
     assert data["postgresql_supported"] is False
     assert data["record_counts"]["orders"] == 0
     assert "durability_warning" in data
@@ -46,11 +46,11 @@ def test_schema_migration_is_idempotent():
     apply_schema_migrations()
     apply_schema_migrations()
     with connect_db() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
         rows = conn.execute(
             "SELECT version FROM schema_migrations ORDER BY version"
         ).fetchall()
-        assert [row[0] for row in rows] == [1, 2]
+        assert [row[0] for row in rows] == [1, 2, 3]
 
 
 def test_newer_schema_version_fails_closed():
@@ -62,5 +62,5 @@ def test_newer_schema_version_fails_closed():
     with pytest.raises(RuntimeError, match="newer than this application supports"):
         apply_schema_migrations()
     with connect_db() as conn:
-        conn.execute("PRAGMA user_version = 2")
+        conn.execute("PRAGMA user_version = 3")
         conn.commit()
