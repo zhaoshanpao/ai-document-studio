@@ -12,7 +12,6 @@ from db_admin import apply_schema_migrations
 from task_queue import claim_task, complete_task, fail_task
 
 _STOP = False
-apply_schema_migrations()
 
 
 def _stop(_signum, _frame):
@@ -150,6 +149,7 @@ def run_once(worker_id=None):
 
 
 def main():
+    apply_schema_migrations()
     parser = argparse.ArgumentParser(description="AI Document Studio task worker")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--once", action="store_true", help="process at most one task and exit")
