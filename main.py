@@ -21,7 +21,7 @@ from security import PublicRateLimitMiddleware
 from customer_page import router as customer_page_router
 
 
-app = FastAPI(title="AI文档工作室", version="0.9.1")
+app = FastAPI(title="AI文档工作室", version="0.9.2")
 app.include_router(orders_router)
 app.include_router(customer_page_router)
 app.include_router(db_admin_router)
@@ -444,6 +444,8 @@ body {
     color: #697586;
 }
 
+.pricing{margin:0 auto 26px}.pricing-head{display:flex;justify-content:space-between;align-items:center;margin:0 2px 12px;font-weight:700}.pricing-head small,.pricing-note{color:#748094;font-size:12px}.price-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.price-grid article{background:#fff;border:1px solid #e5eaf2;border-radius:14px;padding:18px 16px;box-shadow:0 8px 24px rgba(20,40,80,.045)}.price-grid article.member{background:#172b4d;color:#fff;border-color:#172b4d}.price-grid b,.price-grid strong,.price-grid small{display:block}.price-grid strong{font-size:27px;margin:9px 0 5px;color:#2563eb}.price-grid .member strong{color:#8ec5ff}.price-grid small{font-size:12px;color:#7b8493}.price-grid .member small{color:#d4deed}.pricing-note{margin:10px 2px 0}@media(max-width:760px){.price-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
 .card {
     background: white;
     padding: 28px;
@@ -573,6 +575,12 @@ button:disabled {
         <h1>AI文档工作室</h1>
         <p>让AI帮助你完成写作、Word文档和PPT制作</p>
         <p><a href="/order-status">查询订单进度 / 下载交付文件</a></p>
+        <section class="pricing"><div class="pricing-head"><span>透明定价</span><small>按需选择 · 价格以订单确认为准</small></div><div class="price-grid">
+        <article><b>AI文章生成</b><strong>¥0.10</strong><small>每次生成一篇文章</small></article>
+        <article><b>Word专业文档</b><strong>¥2.90</strong><small>排版优化 · DOCX下载</small></article>
+        <article><b>PPT演示制作</b><strong>¥9.90</strong><small>结构策划 · 视觉排版</small></article>
+        <article class="member"><b>月度会员</b><strong>¥18.90</strong><small>月度权益包，具体额度以会员页说明为准</small></article></div>
+        <p class="pricing-note">当前收款需人工核验到账；价格展示不代表已开通自动扣款或自动续费。</p></section>
     </div>
 
     <div class="card">
@@ -712,7 +720,7 @@ button:disabled {
         <div id="orderStatus" class="status"></div>
     </div>
 \n    <div class="footer">
-        AI文档工作室 V0.8.3 开发版
+        AI文档工作室 V0.9.2 · 智能内容与专业排版
     </div>
 
 </div>
@@ -1039,7 +1047,7 @@ async def home():
 async def health():
     return {
         "status": "ok",
-        "version": "0.8.8",
+        "version": "0.9.2",
         "ai_api_configured": bool(API_KEY),
         "model": MODEL,
         "ai_limits": {"max_prompt_chars": AI_MAX_PROMPT_CHARS, "max_tokens": AI_MAX_TOKENS, "max_concurrent_requests": AI_MAX_CONCURRENT_REQUESTS}
