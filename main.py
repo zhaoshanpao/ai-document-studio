@@ -1343,10 +1343,16 @@ async function previewPPT() {
     if(!productToken){meta.textContent="PPT订单已创建/待核验，请付款并查询到账；核验通过后再次生成预览。";button.disabled=false;return;}
     showGenerationProgress(meta,"AI正在规划PPT结构与页面…");
     try{
-        const response=await fetch("/api/preview-pptx",{method:"POST",headers:{"X-Product-Token":productToken},body:new FormData(form)});
+        const previewPayload=new FormData(form);
+        const lastVariant=localStorage.getItem("ads_ppt_last_variant_"+form.elements.style.value);
+        const variants=["0","1","2","3"].filter(v=>v!==lastVariant);
+        const chosenVariant=variants[Math.floor(Math.random()*variants.length)];
+        previewPayload.append("design_id",chosenVariant);
+        const response=await fetch("/api/preview-pptx",{method:"POST",headers:{"X-Product-Token":productToken},body:previewPayload});
         const data=await response.json();
         if(!response.ok||!data.success) throw new Error(data.detail||"预览生成失败");
         document.getElementById("pptSlideGrid").innerHTML=data.slides.map((s,i)=>pptSlideHtml(s,i,data.style,data.slides.length)).join("");
+        localStorage.setItem("ads_ppt_last_variant_"+form.elements.style.value,data.design_id);
         window.lastPptPreview={title:form.elements.title.value.trim(),content:form.elements.content.value.trim(),style:form.elements.style.value,design_id:data.design_id,design_name:data.design_name,slides:data.slides};
         meta.textContent=data.slides.length+" 页 · "+data.style+" / "+data.design_name+" · 下载将沿用本次预览";
         area.style.display="block";area.scrollIntoView({behavior:"smooth",block:"start"});
@@ -1887,7 +1893,7 @@ async def generate_pptx(
         add_text(slide, f"{index:02d}  /  {total:02d}", 11.55, 7.04, 1.0, 0.25, 9, theme["muted"], align=PP_ALIGN.RIGHT)
 
     def add_visual_background(slide, index):
-        # 低对比度抽象图形、柔和圆形与边缘纹理，避免整套页面只有纯色底。
+        # 每次生成选择不同的背景构图，不只是更换主题色。
         tint_a = tuple(max(0, min(255, int(c * 0.62 + 255 * 0.38))) for c in theme["accent"])
         tint_b = tuple(max(0, min(255, int(c * 0.78 + theme["bg"][i] * 0.22))) for i, c in enumerate(theme["accent"]))
         def set_alpha(shape, alpha):
@@ -1901,7 +1907,8 @@ async def generate_pptx(
             [(MSO_SHAPE.OVAL,10.8,4.95,3.2,3.2,tint_a,13500),(MSO_SHAPE.OVAL,11.75,5.65,1.65,1.65,tint_b,22000),(MSO_SHAPE.RECTANGLE,0,6.88,4.1,0.10,theme["accent"],18000),(MSO_SHAPE.RECTANGLE,12.72,0,0.10,2.5,tint_b,18000)],
             [(MSO_SHAPE.OVAL,-1.25,-1.15,3.25,3.25,tint_a,12500),(MSO_SHAPE.OVAL,-0.55,-0.48,1.85,1.85,tint_b,19000),(MSO_SHAPE.OVAL,11,5.45,3,3,tint_a,14000),(MSO_SHAPE.RECTANGLE,9.65,0,3.68,0.07,theme["accent"],22000)]
         ]
-        for shape_type,x,y,w,h,color,alpha in patterns[index % len(patterns)]:
+        pattern_index = (index + design_variant) % len(patterns)
+        for shape_type,x,y,w,h,color,alpha in patterns[pattern_index]:
             shape=add_shape(slide,shape_type,x,y,w,h,color)
             set_alpha(shape,alpha)
 
@@ -2008,6 +2015,16 @@ async def generate_pptx(
                 else:
                     positions = [(0.82,2.55 + j*0.88) for j in range(count)]
                     card_w, card_h = 11.55, 0.70
+                # 同一风格下的四种构图：常规卡片、横向目录、错位网格、主次分栏
+                if design_variant == 1 and count >= 3:
+                    positions = [(0.82, 2.48 + j * 0.62) for j in range(count)]
+                    card_w, card_h = 11.55, 0.50
+                elif design_variant == 2 and count >= 3:
+                    positions = [(0.82 + (j % 2) * 5.90, 2.55 + (j // 2) * 1.75 + (j % 2) * 0.32) for j in range(count)]
+                    card_w, card_h = 5.55, 1.45
+                elif design_variant == 3 and count >= 3:
+                    positions = [(0.82, 2.55)] + [(6.72, 2.55 + (j-1) * 1.12) for j in range(1, count)]
+                    card_w, card_h = 5.55, 0.92
                 for j, point in enumerate(points[:count]):
                     x, y = positions[j]
                     if style == "科技风":
