@@ -82,9 +82,9 @@ def test_fail_retries_then_stops_after_attempt_budget():
     assert row["last_error"] == "provider_unavailable"
 
 
-def test_queue_schema_is_version_two():
+def test_queue_schema_is_version_three():
     with connect_db() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
         assert conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='background_tasks'"
         ).fetchone()
