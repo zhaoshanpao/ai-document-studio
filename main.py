@@ -2072,31 +2072,93 @@ async def generate_pptx(
 
         if index == 0 or slide_type == "cover":
             if style == "科技风":
-                add_shape(slide, MSO_SHAPE.RECTANGLE, 8.55, 0, 4.78, 7.5, theme["card"])
-                add_shape(slide, MSO_SHAPE.OVAL, 9.15 + design_variant * 0.16, 1.05, 3.0, 3.0, theme["accent"])
-                add_shape(slide, MSO_SHAPE.OVAL, 10.0, 2.05 + design_variant * 0.10, 2.0, 2.0, theme["bg"])
+                if design_variant == 0:
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 8.55, 0, 4.78, 7.5, theme["card"])
+                    add_shape(slide, MSO_SHAPE.OVAL, 9.25, 1.05, 3.0, 3.0, theme["accent"])
+                    add_shape(slide, MSO_SHAPE.OVAL, 10.0, 1.80, 1.5, 1.5, theme["bg"])
+                    title_x, title_y, title_w = 0.95, 2.0, 7.2
+                elif design_variant == 1:
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 0.95, 5.65, 11.4, 0.035, theme["accent"])
+                    for j in range(12):
+                        add_shape(slide, MSO_SHAPE.RECTANGLE, 8.4+j*0.30, 4.55-(j%4)*0.25, 0.10, 0.7+(j%4)*0.25, theme["accent"])
+                    title_x, title_y, title_w = 0.95, 1.75, 10.8
+                elif design_variant == 2:
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 9.45, 0.7, 2.9, 5.9, theme["card"])
+                    for j in range(5):
+                        add_shape(slide, MSO_SHAPE.RECTANGLE, 9.9, 1.35+j*0.85, 1.9, 0.045, theme["accent"])
+                    title_x, title_y, title_w = 0.95, 2.35, 7.8
+                else:
+                    add_shape(slide, MSO_SHAPE.OVAL, 8.7, 0.6, 4.0, 4.0, theme["accent"])
+                    add_shape(slide, MSO_SHAPE.OVAL, 9.45, 1.35, 2.5, 2.5, theme["bg"])
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 0.95, 5.9, 6.5, 0.05, theme["accent"])
+                    title_x, title_y, title_w = 1.15, 2.25, 9.8
                 add_text(slide, "FUTURE / SYSTEM", 0.95, 1.15, 6.8, 0.35, 12, theme["accent"], True)
-                add_text(slide, slide_title, 0.95, 2.0, 7.2, 1.75, 35, theme["title"], True)
-                if subtitle: add_text(slide, subtitle, 1.0, 4.05, 6.8, 0.78, 17, theme["text"])
-                add_text(slide, f"TECH REPORT / {design_variant+1:02d}", 1.0, 6.35, 6.8, 0.35, 10, theme["muted"])
+                add_text(slide, slide_title, title_x, title_y, title_w, 1.65, 35, theme["title"], True)
+                if subtitle: add_text(slide, subtitle, title_x+0.04, title_y+1.85, min(title_w, 7.2), 0.72, 16, theme["text"])
+                add_text(slide, f"TECH REPORT / {design_variant+1:02d}", 1.0, 6.65, 6.8, 0.30, 10, theme["muted"])
             elif style == "商务风":
-                add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 4.15, 7.5, theme["accent"])
-                add_text(slide, "EXECUTIVE PRESENTATION", 0.55, 1.0, 3.1, 1.0, 13, theme["card"], True)
-                add_text(slide, f"BRIEF / {design_variant+1:02d}", 0.65, 5.9, 3.0, 0.35, 10, theme["card"], True)
-                add_text(slide, slide_title, 4.85, 1.55, 7.5, 1.8, 33, theme["title"], True)
-                if subtitle: add_text(slide, subtitle, 4.9, 3.75, 7.2, 0.9, 17, theme["text"])
-                add_shape(slide, MSO_SHAPE.RECTANGLE, 4.9, 5.35, 1.15 + design_variant * 0.35, 0.08, theme["accent"])
+                if design_variant == 0:
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 4.15, 7.5, theme["accent"])
+                    add_text(slide, "EXECUTIVE PRESENTATION", 0.55, 1.0, 3.1, 1.0, 13, theme["card"], True)
+                    add_text(slide, f"BRIEF / {design_variant+1:02d}", 0.65, 5.9, 3.0, 0.35, 10, theme["card"], True)
+                    title_x, title_y, title_w = 4.85, 1.55, 7.5
+                elif design_variant == 1:
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 13.333, 1.15, theme["accent"])
+                    add_text(slide, "BUSINESS REVIEW  /  EXECUTIVE SUMMARY", 0.85, 0.42, 8.5, 0.32, 11, theme["card"], True)
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 9.4, 2.1, 3.1, 3.8, theme["card"])
+                    title_x, title_y, title_w = 0.95, 2.15, 7.8
+                elif design_variant == 2:
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 0.85, 0.85, 0.12, 5.9, theme["accent"])
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 8.8, 0, 4.533, 7.5, theme["card"])
+                    add_text(slide, "STRATEGY / INSIGHT", 9.35, 1.15, 3.2, 0.45, 12, theme["accent"], True)
+                    title_x, title_y, title_w = 1.35, 2.05, 7.0
+                else:
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 5.85, 13.333, 1.65, theme["accent"])
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 9.75, 0.7, 2.7, 3.7, theme["card"])
+                    title_x, title_y, title_w = 0.95, 1.55, 8.2
+                add_text(slide, slide_title, title_x, title_y, title_w, 1.75, 33, theme["title"], True)
+                if subtitle: add_text(slide, subtitle, title_x+0.05, title_y+2.0, min(title_w, 7.0), 0.82, 16, theme["text"])
+                add_shape(slide, MSO_SHAPE.RECTANGLE, title_x, 5.55, 1.2+design_variant*0.3, 0.075, theme["accent"])
             elif style == "学术风":
+                if design_variant == 0:
+                    add_text(slide, "研究报告 / 学术交流", 0.95, 0.95, 7.5, 0.35, 12, theme["accent"], True)
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 0.95, 3.72, 11.2, 0.035, theme["accent"])
+                    title_x, title_y, title_w = 0.95, 1.85, 10.8
+                elif design_variant == 1:
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 9.35, 0.75, 2.9, 5.85, theme["card"])
+                    for j in range(5):
+                        add_shape(slide, MSO_SHAPE.RECTANGLE, 9.75, 1.35+j*0.82, 2.1, 0.018, theme["muted"])
+                    title_x, title_y, title_w = 0.95, 2.05, 7.8
+                elif design_variant == 2:
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 0.95, 1.05, 11.2, 0.09, theme["accent"])
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 0.95, 5.95, 11.2, 0.018, theme["muted"])
+                    title_x, title_y, title_w = 0.95, 2.15, 10.8
+                else:
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 0.95, 0.95, 3.2, 0.045, theme["accent"])
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 10.8, 0.95, 1.35, 5.7, theme["card"])
+                    title_x, title_y, title_w = 0.95, 2.25, 8.9
                 add_text(slide, "研究报告 / 学术交流", 0.95, 0.95, 7.5, 0.35, 12, theme["accent"], True)
-                add_text(slide, slide_title, 0.95, 1.85, 10.8, 1.55, 32, theme["title"], True)
-                add_shape(slide, MSO_SHAPE.RECTANGLE, 0.95, 3.72, 11.2, 0.035, theme["accent"])
-                if subtitle: add_text(slide, subtitle, 0.98, 4.15, 9.8, 0.8, 17, theme["text"])
-                add_text(slide, f"研究综述 · 方法 · 结论 / {design_variant+1:02d}", 0.98, 6.35, 9.0, 0.35, 10, theme["muted"])
+                add_text(slide, slide_title, title_x, title_y, title_w, 1.55, 32, theme["title"], True)
+                add_shape(slide, MSO_SHAPE.RECTANGLE, 0.95, 4.15, 10.8, 0.025, theme["muted"])
+                if subtitle: add_text(slide, subtitle, 0.98, 4.55, 9.8, 0.8, 16, theme["text"])
+                add_text(slide, f"研究综述 · 方法 · 结论 / {design_variant+1:02d}", 0.98, 6.55, 9.0, 0.30, 10, theme["muted"])
             else:
+                if design_variant == 0:
+                    title_x, title_y, title_w = 0.95, 2.0, 10.8
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 10.9, 0, 2.433, 7.5, theme["card"])
+                elif design_variant == 1:
+                    title_x, title_y, title_w = 1.25, 2.35, 9.9
+                    add_shape(slide, MSO_SHAPE.OVAL, 9.6, -0.8, 4.1, 4.1, theme["card"])
+                elif design_variant == 2:
+                    title_x, title_y, title_w = 0.95, 1.55, 8.6
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 5.95, 13.333, 1.55, theme["card"])
+                else:
+                    title_x, title_y, title_w = 1.0, 2.55, 10.2
+                    add_shape(slide, MSO_SHAPE.OVAL, -2.0, 4.7, 4.5, 4.5, theme["card"])
                 add_text(slide, f"{design_variant+1:02d} / PRESENTATION", 0.95, 1.15, 3.0, 0.35, 10, theme["muted"], True)
-                add_text(slide, slide_title, 0.95, 2.0 + design_variant * 0.12, 10.8, 1.8, 36, theme["title"], True)
-                if subtitle: add_text(slide, subtitle, 0.98, 4.15, 8.7, 0.75, 16, theme["text"])
-                add_shape(slide, MSO_SHAPE.RECTANGLE, 0.95, 5.65, 0.75 + design_variant * 0.4, 0.055, theme["accent"])
+                add_text(slide, slide_title, title_x, title_y, title_w, 1.8, 36, theme["title"], True)
+                if subtitle: add_text(slide, subtitle, title_x+0.03, title_y+1.95, min(title_w, 8.7), 0.75, 16, theme["text"])
+                add_shape(slide, MSO_SHAPE.RECTANGLE, 0.95, 6.65, 0.75+design_variant*0.4, 0.055, theme["accent"])
         elif slide_type == "summary":
             # 总结页保留前面绘制的风格背景，并按风格使用不同的信息组织方式
             add_text(slide, "KEY TAKEAWAYS" if style != "学术风" else "研究结论", 0.9, 0.58, 8.0, 0.35, 11, theme["accent"], True)
