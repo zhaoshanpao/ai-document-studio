@@ -200,14 +200,15 @@ PPT标题：{title}
 请遵守以下要求：
 
 1. 根据主题复杂度生成8至12页，内容不足时宁可精简，不得凑页。
-2. 页面顺序采用“封面—目录/背景—核心分析—案例/方案—总结展望”的叙事结构。
-3. 每页只表达一个核心观点，标题应是结论式标题，而非空泛栏目名。
-4. 每页安排2至4条有信息量的要点，避免整段照搬文章。
-5. 至少安排两种不同内容组织方式：对比、步骤、时间线、问题-方案、案例拆解等；只在材料支持时使用。
-6. 对重要概念给出解释，对方案给出可执行步骤，对结论给出依据。
-7. 不得编造数据、案例、研究结果或来源；缺少依据时明确标注“待补充”。
-8. 语言专业、简洁，适合现场演示；避免机械套话。
-9. 最后一页必须给出有内容的总结与下一步建议。
+2. 采用“封面—目录/背景—核心分析—案例/方案—总结展望”的叙事结构。
+3. 每页只表达一个核心观点，标题使用结论式表达。
+4. 页面类型必须有明显变化，按内容选择：content（要点卡片）、comparison（对比）、process（步骤流程）、timeline（时间线）、quote（观点金句）、stats（关键数字/指标）、summary（总结）、cover（封面）；不要连续三页使用同一种类型。
+5. 每页安排2至4条有信息量的要点，优先短句，避免整段照搬文章。
+6. 至少安排三种不同版式：左右对比、流程步骤、时间线、重点数字、案例卡片、引用金句、章节分隔；只在材料支持时使用。
+7. 每页可提供subtitle作为补充说明；points尽量控制在每条40字以内。
+8. 不得编造数据、案例、研究结果或来源；缺少依据时明确标注“待补充”。
+9. 语言专业、简洁，适合现场演示；避免机械套话。
+10. 最后一页必须给出有内容的总结与下一步建议。
 
 请严格按照以下JSON格式返回，不要输出Markdown代码块或其他解释：
 
@@ -288,8 +289,12 @@ PPT标题：{title}
             if str(point).strip()
         ]
 
+        allowed_types = {"cover", "content", "comparison", "process", "timeline", "quote", "stats", "summary"}
+        slide_type = str(item.get("type", "content")).lower()
+        if slide_type not in allowed_types:
+            slide_type = "content"
         valid_slides.append({
-            "type": str(item.get("type", "content")),
+            "type": slide_type,
             "title": slide_title[:80],
             "subtitle": str(item.get("subtitle", ""))[:200],
             "points": points[:6]
@@ -1653,240 +1658,168 @@ async def generate_pptx(
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
 
-    # 3. 根据风格选择配色
+    # 3. 主题配色与版式组件
     themes = {
-        "科技风": {
-            "bg": (13, 25, 48),
-            "accent": (0, 180, 255),
-            "title": (255, 255, 255),
-            "text": (220, 230, 245)
-        },
-        "商务风": {
-            "bg": (245, 247, 250),
-            "accent": (25, 75, 130),
-            "title": (25, 45, 70),
-            "text": (65, 75, 90)
-        },
-        "学术风": {
-            "bg": (248, 249, 246),
-            "accent": (40, 105, 90),
-            "title": (35, 65, 60),
-            "text": (65, 75, 70)
-        },
-        "简约风": {
-            "bg": (250, 250, 250),
-            "accent": (90, 90, 90),
-            "title": (35, 35, 35),
-            "text": (85, 85, 85)
-        }
+        "科技风": {"bg": (9, 19, 38), "accent": (0, 190, 255), "title": (245, 249, 255), "text": (211, 226, 244), "card": (20, 39, 66), "muted": (117, 157, 193)},
+        "商务风": {"bg": (242, 246, 251), "accent": (25, 83, 145), "title": (24, 43, 68), "text": (61, 76, 96), "card": (255, 255, 255), "muted": (120, 139, 160)},
+        "学术风": {"bg": (244, 247, 242), "accent": (38, 112, 91), "title": (30, 61, 53), "text": (64, 83, 76), "card": (255, 255, 252), "muted": (126, 148, 135)},
+        "简约风": {"bg": (249, 249, 247), "accent": (70, 83, 102), "title": (31, 38, 49), "text": (77, 86, 99), "card": (255, 255, 255), "muted": (145, 151, 160)}
     }
-
     theme = themes.get(style, themes["科技风"])
 
-    def add_text(slide, text, x, y, w, h,
-                 size, color, bold=False):
-        box = slide.shapes.add_textbox(
-            Inches(x), Inches(y),
-            Inches(w), Inches(h)
-        )
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+    from pptx.oxml.xmlchemy import OxmlElement
 
+    def add_text(slide, text, x, y, w, h, size, color, bold=False, align=PP_ALIGN.LEFT):
+        box = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
         frame = box.text_frame
         frame.word_wrap = True
         frame.margin_left = Inches(0.08)
         frame.margin_right = Inches(0.08)
-        frame.margin_top = Inches(0.05)
-        frame.margin_bottom = Inches(0.05)
-
-        paragraph = frame.paragraphs[0]
-        paragraph.text = str(text)
-        paragraph.font.size = PPTPt(size)
-        paragraph.font.bold = bold
-        paragraph.font.color.rgb = PPTRGBColor(*color)
-
+        frame.margin_top = Inches(0.04)
+        frame.margin_bottom = Inches(0.04)
+        frame.vertical_anchor = MSO_ANCHOR.MIDDLE
+        p = frame.paragraphs[0]
+        p.text = str(text)
+        p.alignment = align
+        p.font.name = "Microsoft YaHei"
+        p.font.size = PPTPt(size)
+        p.font.bold = bold
+        p.font.color.rgb = PPTRGBColor(*color)
         return box
 
-    def add_rectangle(slide, x, y, w, h, color):
-        shape = slide.shapes.add_shape(
-            1,
-            Inches(x), Inches(y),
-            Inches(w), Inches(h)
-        )
+    def add_shape(slide, shape_type, x, y, w, h, fill, line=None):
+        shape = slide.shapes.add_shape(shape_type, Inches(x), Inches(y), Inches(w), Inches(h))
         shape.fill.solid()
-        shape.fill.fore_color.rgb = PPTRGBColor(*color)
-        shape.line.fill.background()
+        shape.fill.fore_color.rgb = PPTRGBColor(*fill)
+        if line:
+            shape.line.color.rgb = PPTRGBColor(*line)
+        else:
+            shape.line.fill.background()
         return shape
 
-    # 4. 逐页生成幻灯片
+    def add_transition(slide, number):
+        # PowerPoint原生页面切换效果；每页轮换不同效果，兼容常见桌面版PowerPoint/WPS。
+        effects = [
+            ("fade", None), ("push", "l"), ("wipe", "r"), ("split", "horz"),
+            ("reveal", "r"), ("cover", "l"), ("pull", "r"), ("dissolve", None),
+            ("randomBar", "vert"), ("wheel", None)
+        ]
+        effect, direction = effects[number % len(effects)]
+        transition = OxmlElement("p:transition")
+        transition.set("spd", "med" if number % 3 else "fast")
+        transition.set("advClick", "1")
+        child = OxmlElement("p:" + effect)
+        if direction:
+            child.set("dir", direction)
+        transition.append(child)
+        # p:sld顺序：cSld、clrMapOvr、transition、timing、extLst
+        slide._element.insert(2, transition)
+
+    def add_header(slide, index, title_text):
+        add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 13.333, 0.10, theme["accent"])
+        add_text(slide, f"INSIGHT  /  {index:02d}", 0.72, 0.38, 3.0, 0.30, 10, theme["accent"], True)
+        add_text(slide, title_text, 0.72, 0.78, 11.85, 0.78, 26, theme["title"], True)
+        add_shape(slide, MSO_SHAPE.RECTANGLE, 0.75, 1.72, 0.82, 0.045, theme["accent"])
+
+    def add_footer(slide, index, total):
+        add_text(slide, "AI DOCUMENT STUDIO", 0.72, 7.08, 3.0, 0.20, 8, theme["muted"])
+        add_text(slide, f"{index:02d}  /  {total:02d}", 11.55, 7.04, 1.0, 0.25, 9, theme["muted"], align=PP_ALIGN.RIGHT)
+
+    # 4. 逐页生成：根据内容类型切换版式，而不是重复同一种项目符号页
     for index, item in enumerate(slides_data):
-
         slide = prs.slides.add_slide(prs.slide_layouts[6])
-
         slide_type = item["type"]
         slide_title = item["title"]
-        points = item["points"]
+        points = item["points"][:6]
         subtitle = item.get("subtitle", "")
-
-        # 设置背景
         slide.background.fill.solid()
         slide.background.fill.fore_color.rgb = PPTRGBColor(*theme["bg"])
 
-        # 封面
         if index == 0 or slide_type == "cover":
-
-            add_rectangle(
-                slide, 0, 0, 0.16, 7.5,
-                theme["accent"]
-            )
-
-            add_text(
-                slide,
-                "AI DOCUMENT STUDIO",
-                1.0, 1.7, 10.5, 0.5,
-                16, theme["accent"], True
-            )
-
-            add_text(
-                slide,
-                slide_title,
-                1.0, 2.5, 10.8, 1.5,
-                34, theme["title"], True
-            )
-
+            # 大标题封面 + 装饰色块与线条
+            add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 0.20, 7.5, theme["accent"])
+            add_shape(slide, MSO_SHAPE.RECTANGLE, 9.9, 0.0, 3.45, 7.5, theme["card"])
+            add_shape(slide, MSO_SHAPE.RECTANGLE, 10.45, 1.1, 0.12, 4.8, theme["accent"])
+            add_shape(slide, MSO_SHAPE.RECTANGLE, 11.0, 1.65, 0.12, 3.7, theme["muted"])
+            add_text(slide, "PRESENTATION  /  2026", 0.95, 1.20, 7.8, 0.42, 13, theme["accent"], True)
+            add_text(slide, slide_title, 0.95, 2.05, 8.4, 1.55, 34, theme["title"], True)
             if subtitle:
-                add_text(
-                    slide,
-                    subtitle,
-                    1.05, 4.2, 10, 0.8,
-                    20, theme["text"]
-                )
-
-            add_rectangle(
-                slide,
-                1.05, 5.5, 2.0, 0.06,
-                theme["accent"]
-            )
-
-            add_text(
-                slide,
-                "AI文档工作室 · 智能演示文稿",
-                1.05, 5.85, 9, 0.5,
-                13, theme["text"]
-            )
-
-        # 总结页
+                add_text(slide, subtitle, 1.0, 3.82, 7.8, 0.78, 18, theme["text"])
+            add_shape(slide, MSO_SHAPE.RECTANGLE, 1.0, 5.10, 1.55, 0.06, theme["accent"])
+            add_text(slide, "结构策划 · 视觉呈现 · 智能生成", 1.0, 5.42, 7.5, 0.38, 11, theme["muted"])
         elif slide_type == "summary":
-
-            add_rectangle(
-                slide, 0, 0, 13.333, 0.16,
-                theme["accent"]
-            )
-
-            add_text(
-                slide,
-                "SUMMARY",
-                0.9, 0.8, 10, 0.5,
-                15, theme["accent"], True
-            )
-
-            add_text(
-                slide,
-                slide_title,
-                0.9, 1.5, 11.5, 1.0,
-                30, theme["title"], True
-            )
-
-            for point_index, point in enumerate(points):
-                y = 3.0 + point_index * 0.65
-
-                add_rectangle(
-                    slide,
-                    1.0, y + 0.12, 0.12, 0.12,
-                    theme["accent"]
-                )
-
-                add_text(
-                    slide,
-                    point,
-                    1.35, y, 10.8, 0.55,
-                    20, theme["text"]
-                )
-
-        # 普通内容页
+            add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 13.333, 7.5, theme["bg"])
+            add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 0.20, 7.5, theme["accent"])
+            add_text(slide, "KEY TAKEAWAYS", 0.9, 0.72, 8.0, 0.4, 13, theme["accent"], True)
+            add_text(slide, slide_title, 0.9, 1.32, 11.4, 0.9, 30, theme["title"], True)
+            for j, point in enumerate(points[:4]):
+                y = 2.55 + j * 0.92
+                add_shape(slide, MSO_SHAPE.ROUNDED_RECTANGLE, 0.95, y, 11.35, 0.70, theme["card"], theme["accent"])
+                add_text(slide, f"0{j+1}", 1.16, y + 0.08, 0.55, 0.48, 15, theme["accent"], True)
+                add_text(slide, point, 1.90, y + 0.06, 10.0, 0.52, 16, theme["text"])
         else:
+            add_header(slide, index + 1, slide_title)
+            if subtitle:
+                add_text(slide, subtitle, 0.78, 1.88, 11.7, 0.42, 11, theme["muted"])
 
-            add_rectangle(
-                slide, 0, 0, 13.333, 0.14,
-                theme["accent"]
-            )
-
-            add_text(
-                slide,
-                f"SECTION {index:02d}",
-                0.75, 0.55, 10, 0.35,
-                12, theme["accent"], True
-            )
-
-            add_text(
-                slide,
-                slide_title,
-                0.75, 1.05, 11.8, 0.9,
-                27, theme["title"], True
-            )
-
-            add_rectangle(
-                slide,
-                0.8, 2.05, 1.1, 0.055,
-                theme["accent"]
-            )
-
-            # 双栏信息卡片：让页面更有层次，避免整页重复项目符号
-            from pptx.enum.shapes import MSO_SHAPE
-            from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
-            count = max(1, min(len(points), 6))
-            columns = 2 if count >= 3 else count
-            rows = (count + columns - 1) // columns
-            card_w = 5.72 if columns == 2 else 11.55
-            card_h = 1.12 if rows >= 3 else (1.42 if rows == 2 else 2.05)
-            gap_x, gap_y = 0.32, 0.22
-            start_x = 0.78
-            start_y = 2.42 if rows >= 3 else 2.72
-
-            for point_index, point in enumerate(points[:6]):
-                col = point_index % columns
-                row = point_index // columns
-                x = start_x + col * (card_w + gap_x)
-                y = start_y + row * (card_h + gap_y)
-                card = slide.shapes.add_shape(
-                    MSO_SHAPE.ROUNDED_RECTANGLE,
-                    Inches(x), Inches(y), Inches(card_w), Inches(card_h)
-                )
-                card.fill.solid()
-                card.fill.fore_color.rgb = PPTRGBColor(28, 45, 70) if style == "科技风" else PPTRGBColor(255, 255, 255)
-                card.line.color.rgb = PPTRGBColor(*theme["accent"])
-                marker = slide.shapes.add_shape(
-                    MSO_SHAPE.OVAL,
-                    Inches(x + 0.18), Inches(y + 0.23), Inches(0.42), Inches(0.42)
-                )
-                marker.fill.solid()
-                marker.fill.fore_color.rgb = PPTRGBColor(*theme["accent"])
-                marker.line.fill.background()
-                add_text(slide, f"{point_index + 1:02d}", x + 0.205, y + 0.255, 0.36, 0.25, 10, (255, 255, 255), True)
-                box = add_text(
-                    slide, point, x + 0.78, y + 0.14,
-                    card_w - 0.98, card_h - 0.24,
-                    16 if len(point) > 55 else 18, theme["text"]
-                )
-                box.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
-                for paragraph in box.text_frame.paragraphs:
-                    paragraph.alignment = PP_ALIGN.LEFT
-
-        # 页码
-        add_text(
-            slide,
-            f"{index + 1:02d} / {len(slides_data):02d}",
-            11.5, 7.05, 1.1, 0.25,
-            10, theme["text"]
-        )
+            if slide_type == "quote":
+                quote = points[0] if points else subtitle or slide_title
+                add_shape(slide, MSO_SHAPE.ROUNDED_RECTANGLE, 0.95, 2.55, 11.4, 3.0, theme["card"], theme["accent"])
+                add_text(slide, "“", 1.35, 2.55, 1.0, 1.0, 58, theme["accent"], True)
+                add_text(slide, quote, 2.05, 3.10, 9.3, 1.55, 25, theme["title"], True, PP_ALIGN.CENTER)
+                if len(points) > 1:
+                    add_text(slide, points[1], 2.0, 4.85, 9.4, 0.45, 12, theme["muted"], align=PP_ALIGN.CENTER)
+            elif slide_type == "comparison":
+                mid = max(1, (len(points) + 1) // 2)
+                groups = [points[:mid], points[mid:]]
+                labels = ["方案 / 视角 A", "方案 / 视角 B"]
+                for col, group in enumerate(groups):
+                    x = 0.82 + col * 6.05
+                    add_shape(slide, MSO_SHAPE.ROUNDED_RECTANGLE, x, 2.55, 5.72, 3.55, theme["card"], theme["accent"])
+                    add_text(slide, labels[col], x + 0.28, 2.76, 5.15, 0.45, 15, theme["accent"], True)
+                    for j, point in enumerate(group[:3]):
+                        add_text(slide, f"•  {point}", x + 0.30, 3.40 + j * 0.78, 5.08, 0.62, 14, theme["text"])
+            elif slide_type in {"process", "timeline"}:
+                count = max(1, min(len(points), 5))
+                gap = 11.65 / count
+                y_line = 4.0 if slide_type == "timeline" else 3.65
+                add_shape(slide, MSO_SHAPE.RECTANGLE, 0.85, y_line, 11.65, 0.045, theme["accent"])
+                for j, point in enumerate(points[:5]):
+                    x = 0.95 + j * gap
+                    add_shape(slide, MSO_SHAPE.OVAL, x, y_line - 0.16, 0.36, 0.36, theme["accent"])
+                    card_y = 2.48 if j % 2 == 0 else 4.38
+                    add_shape(slide, MSO_SHAPE.ROUNDED_RECTANGLE, x - 0.18, card_y, max(1.8, gap - 0.22), 1.12, theme["card"], theme["accent"])
+                    add_text(slide, f"STEP {j+1:02d}", x - 0.04, card_y + 0.08, gap - 0.48, 0.24, 9, theme["accent"], True)
+                    add_text(slide, point, x - 0.04, card_y + 0.36, gap - 0.48, 0.62, 11, theme["text"], True)
+            elif slide_type == "stats":
+                count = max(1, min(len(points), 4))
+                card_w = 11.55 / count - 0.15
+                for j, point in enumerate(points[:4]):
+                    x = 0.82 + j * (card_w + 0.15)
+                    add_shape(slide, MSO_SHAPE.ROUNDED_RECTANGLE, x, 2.72, card_w, 2.55, theme["card"], theme["accent"])
+                    add_text(slide, f"0{j+1}", x + 0.22, 2.92, card_w - 0.44, 0.45, 13, theme["accent"], True)
+                    add_text(slide, point, x + 0.22, 3.55, card_w - 0.44, 1.35, 18, theme["title"], True, PP_ALIGN.CENTER)
+            else:
+                # 内容页按页序交替：左右分栏、三列重点卡片、横向大卡片
+                count = max(1, min(len(points), 6))
+                if count >= 4 and index % 2 == 0:
+                    positions = [(0.82,2.55),(6.72,2.55),(0.82,4.42),(6.72,4.42)]
+                    card_w, card_h = 5.72, 1.55
+                elif count == 3:
+                    positions = [(0.82,2.85),(4.72,2.85),(8.62,2.85)]
+                    card_w, card_h = 3.70, 2.25
+                else:
+                    positions = [(0.82,2.55 + j*0.88) for j in range(count)]
+                    card_w, card_h = 11.55, 0.70
+                for j, point in enumerate(points[:count]):
+                    x, y = positions[j]
+                    add_shape(slide, MSO_SHAPE.ROUNDED_RECTANGLE, x, y, card_w, card_h, theme["card"], theme["accent"])
+                    add_text(slide, f"{j+1:02d}", x + 0.16, y + 0.10, 0.52, 0.38, 12, theme["accent"], True)
+                    add_text(slide, point, x + 0.78, y + 0.08, card_w - 0.96, card_h - 0.16, 14 if len(point) > 55 else 17, theme["text"], j == 0)
+        add_footer(slide, index + 1, len(slides_data))
+        add_transition(slide, index)
 
     # 5. 保存PPT
     buffer = BytesIO()
