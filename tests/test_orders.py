@@ -686,7 +686,7 @@ def test_admin_backup_verification_rejects_incomplete_schema(tmp_path):
         files={"file": ("incomplete.sqlite3", path.read_bytes(), "application/octet-stream")},
     )
     assert response.status_code == 400
-    assert "必要" in response.json()["detail"]
+    assert "备份缺少" in response.json()["detail"]
 
 
 def test_backup_verification_endpoint_has_upload_rate_limit():
