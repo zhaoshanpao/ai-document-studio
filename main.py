@@ -1711,7 +1711,10 @@ async def generate_pptx(
         transition.set("spd", "med" if number % 3 else "fast")
         transition.set("advClick", "1")
         child = OxmlElement("p:" + effect)
-        if direction:
+        if effect == "split":
+            child.set("orient", "horz")
+            child.set("dir", "out")
+        elif direction:
             child.set("dir", direction)
         transition.append(child)
         # p:sld顺序：cSld、clrMapOvr、transition、timing、extLst
