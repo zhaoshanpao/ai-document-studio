@@ -16,15 +16,17 @@ from pptx.util import Inches, Pt as PPTPt
 from orders import router as orders_router, record_ai_usage
 from db_admin import router as db_admin_router
 from task_admin import router as task_admin_router
+from payment_review import router as payment_review_router
 from security import PublicRateLimitMiddleware
 from customer_page import router as customer_page_router
 
 
-app = FastAPI(title="AI文档工作室", version="0.8.8")
+app = FastAPI(title="AI文档工作室", version="0.9.1")
 app.include_router(orders_router)
 app.include_router(customer_page_router)
 app.include_router(db_admin_router)
 app.include_router(task_admin_router)
+app.include_router(payment_review_router)
 app.add_middleware(PublicRateLimitMiddleware)
 
 API_KEY = os.getenv("AI_API_KEY", "")
