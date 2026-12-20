@@ -22,7 +22,7 @@ from security import PublicRateLimitMiddleware
 from customer_page import router as customer_page_router
 
 
-app = FastAPI(title="AI文档工作室", version="0.9.2")
+app = FastAPI(title="AI文档工作室", version="0.9.3")
 app.include_router(orders_router)
 app.include_router(customer_page_router)
 app.include_router(db_admin_router)
@@ -607,7 +607,7 @@ button:disabled {
         <article><b>AI文章生成</b><strong>¥0.10</strong><small>每次生成一篇文章</small></article>
         <article><b>Word专业文档</b><strong>¥2.90</strong><small>排版优化 · DOCX下载</small></article>
         <article><b>PPT演示制作</b><strong>¥9.90</strong><small>结构策划 · 视觉排版</small></article>
-        <article class="member"><b>月度会员</b><strong>¥18.90</strong><small>月度权益包，具体额度以会员页说明为准</small></article></div>
+        <article class="member"><b>月度会员（暂未开放）</b><strong>¥18.90</strong><small>会员购买与权益暂未接入</small></article></div>
         <p class="pricing-note">下单后按页面付款指引转账；目前由管理员人工核验到账，核验通过后才开放对应生成/下载。</p></section>
         <section id="productCheckout" class="checkout-panel" hidden aria-live="polite">
             <h3>产品订单与付款</h3>
@@ -776,7 +776,7 @@ button:disabled {
         <div id="orderStatus" class="status"></div>
     </div>
 \n    <div class="footer">
-        AI文档工作室 V0.9.2 · 智能内容与专业排版
+        AI文档工作室 V0.9.3 · 产品订单与付费校验
     </div>
 
 </div>
@@ -1276,7 +1276,7 @@ async def home():
 async def health():
     return {
         "status": "ok",
-        "version": "0.9.2",
+        "version": "0.9.3",
         "ai_api_configured": bool(API_KEY),
         "model": MODEL,
         "ai_limits": {"max_prompt_chars": AI_MAX_PROMPT_CHARS, "max_tokens": AI_MAX_TOKENS, "max_concurrent_requests": AI_MAX_CONCURRENT_REQUESTS}
