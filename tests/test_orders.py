@@ -19,11 +19,11 @@ from main import app
 client = TestClient(app)
 
 
-def test_health_reports_v060():
+def test_health_reports_v092():
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
-    assert response.json()["version"] == "0.8.8"
+    assert response.json()["version"] == "0.9.2"
 
 
 def test_customer_can_submit_order():
