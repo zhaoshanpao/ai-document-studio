@@ -46,6 +46,8 @@ def test_rejects_unsupported_tasks_and_secret_fields():
     import pytest
     with pytest.raises(ValueError, match="Unsupported task type"):
         enqueue_task("publish_content", {}, "publish-1")
+    paid = enqueue_task("generate_paid_order", {"order_no": "ADS-TEST"}, "paid-order-test")
+    assert paid["task_type"] == "generate_paid_order"
     with pytest.raises(ValueError, match="Secret-like"):
         enqueue_task("market_research", {"api_key": "do-not-store"}, "secret-1")
 
