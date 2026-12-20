@@ -1,0 +1,97 @@
+"""SQLite schema versioning and safe administrator diagnostics.
+
+This module deliberately keeps the current SQLite backend. It does not claim
+PostgreSQL compatibility or make ephemeral filesystems durable.
+"""
+import os
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import APIRouter, Header, HTTPException
+
+from orders import DB_PATH, connect_db, require_admin
+
+router = APIRouter()
+CURRENT_SCHEMA_VERSION = 1
+
+
+def apply_schema_migrations():
+    """Record the current legacy schema as baseline v1, idempotently."""
+    with connect_db() as conn:
+        version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+        if version > CURRENT_SCHEMA_VERSION:
+            raise RuntimeError(
+                f"Database schema version {version} is newer than this application "
+                f"supports ({CURRENT_SCHEMA_VERSION})."
+            )
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+                version INTEGER PRIMARY KEY,
+                description TEXT NOT NULL,
+                applied_at TEXT NOT NULL
+            )
+        """)
+        if version < 1:
+            conn.execute(
+                "INSERT OR IGNORE INTO schema_migrations "
+                "(version, description, applied_at) VALUES (?, ?, ?)",
+                (1, "Baseline for existing orders, audit and AI usage schema",
+                 datetime.now(timezone.utc).isoformat(timespec="seconds")),
+            )
+            conn.execute("PRAGMA user_version = 1")
+        conn.commit()
+
+
+def _table_count(conn, table):
+    allowed = {"orders", "order_events", "ai_usage_events", "schema_migrations"}
+    if table not in allowed:
+        raise ValueError("Unsupported table")
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone()
+    if not exists:
+        return None
+    return int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+
+
+@router.get("/api/admin/db-health")
+async def admin_database_health(x_admin_token: str = Header(default="")):
+    """Return non-secret SQLite health metadata to an authenticated admin."""
+    require_admin(x_admin_token)
+    try:
+        path = Path(DB_PATH)
+        with connect_db() as conn:
+            integrity = conn.execute("PRAGMA quick_check").fetchone()[0]
+            schema_version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+            journal_mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+            page_count = int(conn.execute("PRAGMA page_count").fetchone()[0])
+            page_size = int(conn.execute("PRAGMA page_size").fetchone()[0])
+            counts = {
+                "orders": _table_count(conn, "orders"),
+                "order_events": _table_count(conn, "order_events"),
+                "ai_usage_events": _table_count(conn, "ai_usage_events"),
+            }
+        size = path.stat().st_size if path.exists() else 0
+        return {
+            "success": True,
+            "backend": "sqlite",
+            "integrity_check": integrity,
+            "healthy": integrity == "ok",
+            "schema_version": schema_version,
+            "supported_schema_version": CURRENT_SCHEMA_VERSION,
+            "journal_mode": journal_mode,
+            "database_size_bytes": size,
+            "allocated_pages_bytes": page_count * page_size,
+            "record_counts": counts,
+            "durability_warning": (
+                "SQLite数据库仍位于当前实例文件系统；若该文件系统不是持久化磁盘，"
+                "重新部署或实例迁移可能导致数据丢失。"
+            ),
+            "postgresql_supported": False,
+        }
+    except (sqlite3.DatabaseError, OSError) as exc:
+        raise HTTPException(status_code=503, detail="数据库健康检查失败") from exc
+
+
+apply_schema_migrations()
