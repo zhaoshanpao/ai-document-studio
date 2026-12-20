@@ -20,6 +20,7 @@ def setup_module():
     # Switch databases only while these tests execute. Never mutate the shared
     # application DB_PATH during pytest collection.
     orders_module.DB_PATH = _queue_db_path
+    orders_module.init_db()
     apply_schema_migrations()
 
 
