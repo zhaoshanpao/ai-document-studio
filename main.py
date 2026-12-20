@@ -2,6 +2,7 @@ import os
 import re
 import asyncio
 import json
+import ast
 import time
 from urllib.parse import quote, urlparse
 
@@ -245,22 +246,87 @@ PPT标题：{title}
 
     result = await ask_ai(prompt)
 
-    # 清理AI可能返回的Markdown代码块
-    result = result.strip()
-    result = re.sub(r"^```(?:json)?\s*", "", result)
-    result = re.sub(r"\s*```$", "", result)
+    def decode_plan(raw):
+        """容错提取模型返回的JSON对象，兼容代码围栏和前后说明文字。"""
+        raw = str(raw or "").strip().replace("\\ufeff", "")
+        candidates = []
+        # 优先提取 fenced code block 内容
+        for match in re.finditer(r"```(?:json|javascript|js)?\\s*([\\s\\S]*?)```", raw, re.I):
+            candidates.append(match.group(1).strip())
+        candidates.append(raw)
 
-    # 解析JSON
+        # 扫描完整的顶层JSON对象，避免简单首尾截取误选大括号
+        for source in list(candidates):
+            start = source.find("{")
+            while start >= 0:
+                depth = 0
+                in_string = False
+                escaped = False
+                for index in range(start, len(source)):
+                    char = source[index]
+                    if in_string:
+                        if escaped:
+                            escaped = False
+                        elif char == "\\\\":
+                            escaped = True
+                        elif char == '"':
+                            in_string = False
+                        continue
+                    if char == '"':
+                        in_string = True
+                    elif char == "{":
+                        depth += 1
+                    elif char == "}":
+                        depth -= 1
+                        if depth == 0:
+                            candidates.append(source[start:index + 1])
+                            break
+                start = source.find("{", start + 1)
+
+        seen = set()
+        last_error = None
+        for candidate in candidates:
+            candidate = candidate.strip().lstrip("\\ufeff")
+            if not candidate or candidate in seen:
+                continue
+            seen.add(candidate)
+            # 常见JSON小错误：末尾多余逗号
+            candidate = re.sub(r",\\s*([}\\]])", r"\\1", candidate)
+            try:
+                value = json.loads(candidate)
+            except (json.JSONDecodeError, TypeError) as exc:
+                last_error = exc
+                try:
+                    value = ast.literal_eval(candidate)
+                except (ValueError, SyntaxError):
+                    continue
+            if isinstance(value, list):
+                value = {"slides": value}
+            if isinstance(value, dict) and isinstance(value.get("slides"), list):
+                return value
+        detail = type(last_error).__name__ if last_error else "no_json_object"
+        raise ValueError(f"AI返回内容无法解析为PPT页面结构（{detail}）")
+
     try:
-        data = json.loads(result)
-    except json.JSONDecodeError:
-        start = result.find("{")
-        end = result.rfind("}")
-
-        if start == -1 or end == -1:
-            raise ValueError("AI没有返回有效的PPT规划")
-
-        data = json.loads(result[start:end + 1])
+        data = decode_plan(result)
+    except ValueError as first_error:
+        # 仅在格式异常时追加一次纠正请求；正常生成不会增加调用次数
+        repair_prompt = f"""
+请把下面的模型输出转换为合法JSON，不要创作新内容，不要解释。
+必须只返回一个JSON对象，结构为：
+{{"slides":[{{"type":"content","title":"页面标题","subtitle":"","points":["要点一","要点二"]}}]}}
+要求：slides必须是非空数组；每页必须有title和points数组；只输出JSON。
+待修正内容：
+{str(result)[:12000]}
+"""
+        try:
+            repaired = await ask_ai(repair_prompt)
+            data = decode_plan(repaired)
+        except Exception as repair_error:
+            raise ValueError(
+                "PPT规划格式异常，已自动尝试修复一次仍未成功。"
+                "请稍后重试；若持续发生，请检查模型输出或API状态。"
+            ) from repair_error
 
     slides = data.get("slides")
 
