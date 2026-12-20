@@ -1113,7 +1113,8 @@ async function previewPPT() {
         const data=await response.json();
         if(!response.ok||!data.success) throw new Error(data.detail||"预览生成失败");
         document.getElementById("pptSlideGrid").innerHTML=data.slides.map((s,i)=>pptSlideHtml(s,i,data.style,data.slides.length)).join("");
-        meta.textContent=data.slides.length+" 页 · "+data.style+" · 可直接下载同一版内容";
+        window.lastPptPreview={title:form.elements.title.value.trim(),content:form.elements.content.value.trim(),style:form.elements.style.value,slides:data.slides};
+        meta.textContent=data.slides.length+" 页 · "+data.style+" · 下载将沿用本次预览";
         area.style.display="block";area.scrollIntoView({behavior:"smooth",block:"start"});
     }catch(err){meta.textContent="";alert("PPT预览失败："+err.message);}
     finally{button.disabled=false;}
@@ -1124,7 +1125,12 @@ document.getElementById("pptForm").addEventListener("submit",async function(e){
     if(!form.reportValidity())return;
     button.disabled=true;status.textContent="正在生成PPT，请稍候…";
     try{
-        const response=await fetch("/generate-pptx",{method:"POST",body:new FormData(form)});
+        const payload=new FormData(form);
+        const cached=window.lastPptPreview;
+        if(cached && cached.title===form.elements.title.value.trim() && cached.content===form.elements.content.value.trim() && cached.style===form.elements.style.value){
+            payload.append("slides_json",JSON.stringify(cached.slides));
+        }
+        const response=await fetch("/generate-pptx",{method:"POST",body:payload});
         if(!response.ok){let d={};try{d=await response.json()}catch(_){}throw new Error(d.detail||"PPT生成失败");}
         const blob=await response.blob(),filename=safeFileName(form.elements.title.value,".pptx");
         saveBlob(blob,filename);
@@ -1462,7 +1468,8 @@ async def preview_pptx(
 async def generate_pptx(
     title: str = Form(...),
     content: str = Form(...),
-    style: str = Form("科技风")
+    style: str = Form("科技风"),
+    slides_json: str = Form("")
 ):
     from io import BytesIO
 
@@ -1475,8 +1482,33 @@ async def generate_pptx(
     if style not in {"科技风", "商务风", "学术风", "简约风"}:
         style = "科技风"
 
-    # 1. 调用AI规划PPT
-    slides_data = await plan_ppt(title, content, style)
+    # 1. 优先使用用户刚刚确认过的预览页面，确保预览与下载一致
+    if slides_json:
+        try:
+            raw_slides = json.loads(slides_json)
+            if not isinstance(raw_slides, list) or not raw_slides or len(raw_slides) > 15:
+                raise ValueError("PPT预览数据无效")
+            slides_data = []
+            for item in raw_slides:
+                if not isinstance(item, dict):
+                    continue
+                slide_title = str(item.get("title", "")).strip()
+                raw_points = item.get("points", [])
+                if not slide_title or not isinstance(raw_points, list):
+                    continue
+                slides_data.append({
+                    "type": str(item.get("type", "content")),
+                    "title": slide_title[:80],
+                    "subtitle": str(item.get("subtitle", ""))[:200],
+                    "points": [str(p).strip()[:500] for p in raw_points[:6] if str(p).strip()]
+                })
+            if not slides_data:
+                raise ValueError("PPT预览数据为空")
+            slides_data[0]["type"] = "cover"
+        except (json.JSONDecodeError, TypeError, ValueError):
+            return JSONResponse(status_code=400, content={"success": False, "detail": "PPT预览已失效，请重新生成预览"})
+    else:
+        slides_data = await plan_ppt(title, content, style)
 
     # 2. 设置PPT页面
     prs = Presentation()
