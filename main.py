@@ -4,6 +4,7 @@ import asyncio
 import json
 import ast
 import time
+import secrets
 from urllib.parse import quote, urlparse
 
 import httpx
@@ -189,6 +190,14 @@ async def plan_ppt(title, content, style):
     if style not in allowed_styles:
         style = "科技风"
 
+    style_guides = {
+        "科技风": "视觉方向：未来科技产品发布会、深色数据驾驶舱、模块化信息面板、数据可视化和技术示意图。内容要适合仪表盘式布局，优先突出关键指标、系统架构、技术路径。",
+        "商务风": "视觉方向：高管战略简报与咨询公司提案，强调结论先行、清晰层级、左右论证、关键决策和行动建议。内容要适合编辑式排版和经营分析。",
+        "学术风": "视觉方向：学术期刊与研究答辩，强调研究问题、理论依据、方法、证据、结果、局限与参考来源。表达严谨，避免营销口吻。",
+        "简约风": "视觉方向：瑞士国际主义网格与现代编辑设计，强调大留白、少量重点、清晰节奏、短句和极简图形。避免堆叠卡片。",
+    }
+    style_guide = style_guides.get(style, style_guides["科技风"])
+
     prompt = f"""
 你是一名专业的PPT策划师和演示文稿设计师。
 
@@ -196,6 +205,7 @@ async def plan_ppt(title, content, style):
 
 PPT标题：{title}
 设计风格：{style}
+该风格的设计原则：{style_guide}
 
 用户提供的内容：
 {content[:12000]}
@@ -659,6 +669,22 @@ button:disabled {
 .ppt-slide.cover{text-align:left}.ppt-slide.cover h3{font-size:clamp(17px,2.7vw,30px);max-width:90%}
 .ppt-slide:after{content:"";position:absolute;width:34%;aspect-ratio:1;border-radius:50%;right:-13%;top:-28%;background:linear-gradient(135deg,#60a5fa55,#a78bfa22);pointer-events:none}
 .ppt-slide h3,.ppt-slide p,.ppt-slide ul,.ppt-slide .slide-kicker{position:relative;z-index:1}
+ .ppt-slide{border-radius:3px}
+ .ppt-slide.biz{border-radius:2px;box-shadow:0 10px 24px rgba(20,35,60,.10)}
+ .ppt-slide.academic{border-radius:0;border-top:5px solid #26745f}
+ .ppt-slide.simple{border-radius:0;box-shadow:none;border:1px solid #e5e7eb}
+ .ppt-slide.biz:before{width:22%;height:5px;bottom:auto;background:#195391}
+ .ppt-slide.academic:before{width:2px;left:5%;top:18%;bottom:18%;background:#26745f}
+ .ppt-slide.simple:before{width:2px;left:5%;top:20%;bottom:20%;background:#465366}
+ .ppt-slide.biz:after{width:18%;height:100%;border-radius:0;right:0;top:0;background:linear-gradient(180deg,#19539118,#19539105)}
+ .ppt-slide.academic:after{width:28%;height:3px;border-radius:0;right:6%;top:15%;background:#26745f33}
+ .ppt-slide.simple:after{display:none}
+ .ppt-slide.variant-1{background-image:linear-gradient(90deg,transparent 0 72%,#ffffff18 72% 100%)}
+ .ppt-slide.variant-2{background-image:radial-gradient(circle at 85% 20%,#ffffff22 0 12%,transparent 13%),linear-gradient(135deg,transparent,#ffffff12)}
+ .ppt-slide.variant-3{background-image:linear-gradient(135deg,#ffffff12 25%,transparent 25% 50%,#ffffff0b 50% 75%,transparent 75%)}
+ .ppt-slide.biz.variant-1{background-image:linear-gradient(90deg,#19539114 0 24%,transparent 24%)}
+ .ppt-slide.academic.variant-2{background-image:repeating-linear-gradient(0deg,transparent 0 24px,#26745f0b 25px 26px)}
+ .ppt-slide.simple.variant-3{background-image:linear-gradient(90deg,#4653660b 1px,transparent 1px);background-size:28px 100%}
 .ppt-slide.biz{background:linear-gradient(135deg,#f8fbff 0%,#e9f1fb 58%,#dce8f6 100%)}
 .ppt-slide.academic{background:linear-gradient(135deg,#fbfcf8 0%,#edf4eb 58%,#e1ece3 100%)}
 .ppt-slide.simple{background:linear-gradient(135deg,#fff 0%,#f2f4f7 100%)}
@@ -1315,12 +1341,12 @@ document.getElementById("wordDownloadForm").addEventListener("submit", async fun
     } catch(err){status.textContent="下载失败："+err.message;}
     finally{button.disabled=false;}
 });
-function pptSlideHtml(slide,index,style,total) {
+function pptSlideHtml(slide,index,style,total,variant) {
     const themeClass=style==="商务风"?"biz":style==="学术风"?"academic":style==="简约风"?"simple":"";
     const typeClass="type-"+String(slide.type||"content").replace(/[^a-z-]/g,"");
     const points=(slide.points||[]).map(p=>"<li>"+escapeHTML(String(p))+"</li>").join("");
     const cover=index===0||slide.type==="cover";
-    return '<article class="ppt-slide '+themeClass+' '+typeClass+(cover?' cover':'')+'"><div class="slide-kicker">'+(cover?'PRESENTATION':'AI DOCUMENT STUDIO')+'</div><h3>'+escapeHTML(slide.title||"")+'</h3>'+(slide.subtitle?'<p>'+escapeHTML(slide.subtitle)+'</p>':'')+(points?'<ul>'+points+'</ul>':'')+'<span class="slide-number">'+(index+1)+' / '+total+'</span></article>';
+    return '<article class="ppt-slide '+themeClass+' variant-'+variant+' '+typeClass+(cover?' cover':'')+'"><div class="slide-kicker">'+(cover?'PRESENTATION':'AI DOCUMENT STUDIO')+'</div><h3>'+escapeHTML(slide.title||"")+'</h3>'+(slide.subtitle?'<p>'+escapeHTML(slide.subtitle)+'</p>':'')+(points?'<ul>'+points+'</ul>':'')+'<span class="slide-number">'+(index+1)+' / '+total+'</span></article>';
 }
 async function previewPPT() {
     const form=document.getElementById("pptForm"), button=form.querySelector('button[onclick="previewPPT()"]'), area=document.getElementById("pptPreviewArea"), meta=document.getElementById("pptPreviewMeta");
@@ -1332,12 +1358,18 @@ async function previewPPT() {
     if(!productToken){meta.textContent="PPT订单已创建/待核验，请付款并查询到账；核验通过后再次生成预览。";button.disabled=false;return;}
     showGenerationProgress(meta,"AI正在规划PPT结构与页面…");
     try{
-        const response=await fetch("/api/preview-pptx",{method:"POST",headers:{"X-Product-Token":productToken},body:new FormData(form)});
+        const previewPayload=new FormData(form);
+        const lastVariant=localStorage.getItem("ads_ppt_last_variant_"+form.elements.style.value);
+        const variants=["0","1","2","3"].filter(v=>v!==lastVariant);
+        const chosenVariant=variants[Math.floor(Math.random()*variants.length)];
+        previewPayload.append("design_id",chosenVariant);
+        const response=await fetch("/api/preview-pptx",{method:"POST",headers:{"X-Product-Token":productToken},body:previewPayload});
         const data=await response.json();
         if(!response.ok||!data.success) throw new Error(data.detail||"预览生成失败");
-        document.getElementById("pptSlideGrid").innerHTML=data.slides.map((s,i)=>pptSlideHtml(s,i,data.style,data.slides.length)).join("");
-        window.lastPptPreview={title:form.elements.title.value.trim(),content:form.elements.content.value.trim(),style:form.elements.style.value,slides:data.slides};
-        meta.textContent=data.slides.length+" 页 · "+data.style+" · 下载将沿用本次预览";
+        document.getElementById("pptSlideGrid").innerHTML=data.slides.map((s,i)=>pptSlideHtml(s,i,data.style,data.slides.length,data.design_id)).join("");
+        localStorage.setItem("ads_ppt_last_variant_"+form.elements.style.value,data.design_id);
+        window.lastPptPreview={title:form.elements.title.value.trim(),content:form.elements.content.value.trim(),style:form.elements.style.value,design_id:data.design_id,design_name:data.design_name,slides:data.slides};
+        meta.textContent=data.slides.length+" 页 · "+data.style+" / "+data.design_name+" · 下载将沿用本次预览";
         area.style.display="block";area.scrollIntoView({behavior:"smooth",block:"start"});
     }catch(err){meta.textContent="";alert("PPT预览失败："+err.message);}
     finally{button.disabled=false;}
@@ -1357,6 +1389,7 @@ document.getElementById("pptForm").addEventListener("submit",async function(e){
         const cached=window.lastPptPreview;
         if(cached && cached.title===form.elements.title.value.trim() && cached.content===form.elements.content.value.trim() && cached.style===form.elements.style.value){
             payload.append("slides_json",JSON.stringify(cached.slides));
+            payload.append("design_id",cached.design_id);
         }
         const response=await fetch("/generate-pptx",{method:"POST",headers:{"X-Product-Token":productToken},body:payload});
         if(!response.ok){let d={};try{d=await response.json()}catch(_){}throw new Error(d.detail||"PPT生成失败");}
@@ -1684,6 +1717,20 @@ async def generate_docx(
     return file_response(output_blob, filename, output_mime)
 
 
+# PPT视觉设计体系：同一风格下提供多种结构化版式
+def get_design_name(style, design_id):
+    names = {
+        "科技风": ["未来仪表盘", "数字实验室", "沉浸式数据叙事", "科技产品发布"],
+        "商务风": ["高管战略简报", "咨询报告", "品牌提案", "年度经营复盘"],
+        "学术风": ["学术期刊", "研究答辩", "实验报告", "知识图谱"],
+        "简约风": ["瑞士网格", "极简画册", "留白编辑", "现代主义排版"],
+    }
+    try:
+        return names.get(style, names["科技风"])[int(design_id) % 4]
+    except (ValueError, TypeError):
+        return names.get(style, names["科技风"])[0]
+
+
 # -----------------------------
 # PPT生成接口
 # -----------------------------
@@ -1694,6 +1741,7 @@ async def preview_pptx(
     title: str = Form(...),
     content: str = Form(...),
     style: str = Form("科技风"),
+    design_id: str = Form(""),
     x_product_token: str = Header(default=""),
 ):
     title = title.strip()
@@ -1707,7 +1755,8 @@ async def preview_pptx(
     require_paid_product("ppt", x_product_token)
     try:
         slides = await plan_ppt(title, content, style)
-        return {"success": True, "title": title, "style": style, "slides": slides}
+        design_id = design_id if design_id in {"0", "1", "2", "3"} else str(secrets.randbelow(4))
+        return {"success": True, "title": title, "style": style, "design_id": design_id, "design_name": get_design_name(style, design_id), "slides": slides}
     except Exception as exc:
         print(f"PPT预览生成失败：{type(exc).__name__}: {exc}", flush=True)
         return JSONResponse(status_code=500, content={"success": False, "detail": "PPT预览生成失败，请稍后重试"})
@@ -1718,6 +1767,7 @@ async def generate_pptx(
     content: str = Form(...),
     style: str = Form("科技风"),
     slides_json: str = Form(""),
+    design_id: str = Form(""),
     x_product_token: str = Header(default=""),
     request: Request = None,
 ):
@@ -1761,6 +1811,11 @@ async def generate_pptx(
             return JSONResponse(status_code=400, content={"success": False, "detail": "PPT预览已失效，请重新生成预览"})
     else:
         slides_data = await plan_ppt(title, content, style)
+
+    # 每次新生成随机选择同风格下的视觉变体；预览下载通过design_id保持一致
+    design_id = design_id if design_id in {"0", "1", "2", "3"} else str(secrets.randbelow(4))
+    design_variant = int(design_id)
+    design_name = get_design_name(style, design_id)
 
     # 2. 设置PPT页面
     prs = Presentation()
@@ -1830,17 +1885,31 @@ async def generate_pptx(
         slide._element.insert(2, transition)
 
     def add_header(slide, index, title_text):
-        add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 13.333, 0.10, theme["accent"])
-        add_text(slide, f"INSIGHT  /  {index:02d}", 0.72, 0.38, 3.0, 0.30, 10, theme["accent"], True)
-        add_text(slide, title_text, 0.72, 0.78, 11.85, 0.78, 26, theme["title"], True)
-        add_shape(slide, MSO_SHAPE.RECTANGLE, 0.75, 1.72, 0.82, 0.045, theme["accent"])
+        if style == "科技风":
+            add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 0.16, 7.5, theme["accent"])
+            add_text(slide, f"SYS / {index:02d}", 0.55, 0.42, 2.5, 0.28, 9, theme["accent"], True)
+            add_text(slide, title_text, 0.72, 0.92, 11.7, 0.82, 28, theme["title"], True)
+            add_shape(slide, MSO_SHAPE.RECTANGLE, 0.75, 1.92, 11.7, 0.025, theme["muted"])
+        elif style == "商务风":
+            add_text(slide, f"STRATEGY BRIEF / {index:02d}", 0.78, 0.42, 6.0, 0.25, 9, theme["muted"], True)
+            add_text(slide, title_text, 0.78, 0.82, 10.8, 0.82, 27, theme["title"], True)
+            add_shape(slide, MSO_SHAPE.RECTANGLE, 0.78, 1.78, 1.35, 0.10, theme["accent"])
+            add_shape(slide, MSO_SHAPE.RECTANGLE, 2.20, 1.78, 10.35, 0.018, theme["muted"])
+        elif style == "学术风":
+            add_text(slide, f"研究章节 {index:02d}", 0.82, 0.38, 3.2, 0.30, 10, theme["accent"], True)
+            add_text(slide, title_text, 0.82, 0.88, 11.4, 0.88, 26, theme["title"], True)
+            add_shape(slide, MSO_SHAPE.RECTANGLE, 0.82, 1.88, 11.7, 0.035, theme["accent"])
+            add_shape(slide, MSO_SHAPE.RECTANGLE, 0.82, 1.96, 11.7, 0.012, theme["muted"])
+        else:
+            add_text(slide, f"{index:02d} — {title_text}", 0.90, 0.70, 11.4, 0.82, 25, theme["title"], True)
+            add_shape(slide, MSO_SHAPE.RECTANGLE, 0.90, 1.68, 0.48 + design_variant * 0.18, 0.045, theme["accent"])
 
     def add_footer(slide, index, total):
         add_text(slide, "AI DOCUMENT STUDIO", 0.72, 7.08, 3.0, 0.20, 8, theme["muted"])
         add_text(slide, f"{index:02d}  /  {total:02d}", 11.55, 7.04, 1.0, 0.25, 9, theme["muted"], align=PP_ALIGN.RIGHT)
 
     def add_visual_background(slide, index):
-        # 低对比度抽象图形、柔和圆形与边缘纹理，避免整套页面只有纯色底。
+        # 每次生成选择不同的背景构图，不只是更换主题色。
         tint_a = tuple(max(0, min(255, int(c * 0.62 + 255 * 0.38))) for c in theme["accent"])
         tint_b = tuple(max(0, min(255, int(c * 0.78 + theme["bg"][i] * 0.22))) for i, c in enumerate(theme["accent"]))
         def set_alpha(shape, alpha):
@@ -1854,7 +1923,8 @@ async def generate_pptx(
             [(MSO_SHAPE.OVAL,10.8,4.95,3.2,3.2,tint_a,13500),(MSO_SHAPE.OVAL,11.75,5.65,1.65,1.65,tint_b,22000),(MSO_SHAPE.RECTANGLE,0,6.88,4.1,0.10,theme["accent"],18000),(MSO_SHAPE.RECTANGLE,12.72,0,0.10,2.5,tint_b,18000)],
             [(MSO_SHAPE.OVAL,-1.25,-1.15,3.25,3.25,tint_a,12500),(MSO_SHAPE.OVAL,-0.55,-0.48,1.85,1.85,tint_b,19000),(MSO_SHAPE.OVAL,11,5.45,3,3,tint_a,14000),(MSO_SHAPE.RECTANGLE,9.65,0,3.68,0.07,theme["accent"],22000)]
         ]
-        for shape_type,x,y,w,h,color,alpha in patterns[index % len(patterns)]:
+        pattern_index = (index + design_variant) % len(patterns)
+        for shape_type,x,y,w,h,color,alpha in patterns[pattern_index]:
             shape=add_shape(slide,shape_type,x,y,w,h,color)
             set_alpha(shape,alpha)
 
@@ -1871,17 +1941,32 @@ async def generate_pptx(
         add_visual_background(slide, index)
 
         if index == 0 or slide_type == "cover":
-            # 大标题封面 + 装饰色块与线条
-            add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 0.20, 7.5, theme["accent"])
-            add_shape(slide, MSO_SHAPE.RECTANGLE, 9.9, 0.0, 3.45, 7.5, theme["card"])
-            add_shape(slide, MSO_SHAPE.RECTANGLE, 10.45, 1.1, 0.12, 4.8, theme["accent"])
-            add_shape(slide, MSO_SHAPE.RECTANGLE, 11.0, 1.65, 0.12, 3.7, theme["muted"])
-            add_text(slide, "PRESENTATION  /  2026", 0.95, 1.20, 7.8, 0.42, 13, theme["accent"], True)
-            add_text(slide, slide_title, 0.95, 2.05, 8.4, 1.55, 34, theme["title"], True)
-            if subtitle:
-                add_text(slide, subtitle, 1.0, 3.82, 7.8, 0.78, 18, theme["text"])
-            add_shape(slide, MSO_SHAPE.RECTANGLE, 1.0, 5.10, 1.55, 0.06, theme["accent"])
-            add_text(slide, "结构策划 · 视觉呈现 · 智能生成", 1.0, 5.42, 7.5, 0.38, 11, theme["muted"])
+            if style == "科技风":
+                add_shape(slide, MSO_SHAPE.RECTANGLE, 8.55, 0, 4.78, 7.5, theme["card"])
+                add_shape(slide, MSO_SHAPE.OVAL, 9.15 + design_variant * 0.16, 1.05, 3.0, 3.0, theme["accent"])
+                add_shape(slide, MSO_SHAPE.OVAL, 10.0, 2.05 + design_variant * 0.10, 2.0, 2.0, theme["bg"])
+                add_text(slide, "FUTURE / SYSTEM", 0.95, 1.15, 6.8, 0.35, 12, theme["accent"], True)
+                add_text(slide, slide_title, 0.95, 2.0, 7.2, 1.75, 35, theme["title"], True)
+                if subtitle: add_text(slide, subtitle, 1.0, 4.05, 6.8, 0.78, 17, theme["text"])
+                add_text(slide, f"TECH REPORT / {design_variant+1:02d}", 1.0, 6.35, 6.8, 0.35, 10, theme["muted"])
+            elif style == "商务风":
+                add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 4.15, 7.5, theme["accent"])
+                add_text(slide, "EXECUTIVE PRESENTATION", 0.55, 1.0, 3.1, 1.0, 13, theme["card"], True)
+                add_text(slide, f"BRIEF / {design_variant+1:02d}", 0.65, 5.9, 3.0, 0.35, 10, theme["card"], True)
+                add_text(slide, slide_title, 4.85, 1.55, 7.5, 1.8, 33, theme["title"], True)
+                if subtitle: add_text(slide, subtitle, 4.9, 3.75, 7.2, 0.9, 17, theme["text"])
+                add_shape(slide, MSO_SHAPE.RECTANGLE, 4.9, 5.35, 1.15 + design_variant * 0.35, 0.08, theme["accent"])
+            elif style == "学术风":
+                add_text(slide, "研究报告 / 学术交流", 0.95, 0.95, 7.5, 0.35, 12, theme["accent"], True)
+                add_text(slide, slide_title, 0.95, 1.85, 10.8, 1.55, 32, theme["title"], True)
+                add_shape(slide, MSO_SHAPE.RECTANGLE, 0.95, 3.72, 11.2, 0.035, theme["accent"])
+                if subtitle: add_text(slide, subtitle, 0.98, 4.15, 9.8, 0.8, 17, theme["text"])
+                add_text(slide, f"研究综述 · 方法 · 结论 / {design_variant+1:02d}", 0.98, 6.35, 9.0, 0.35, 10, theme["muted"])
+            else:
+                add_text(slide, f"{design_variant+1:02d} / PRESENTATION", 0.95, 1.15, 3.0, 0.35, 10, theme["muted"], True)
+                add_text(slide, slide_title, 0.95, 2.0 + design_variant * 0.12, 10.8, 1.8, 36, theme["title"], True)
+                if subtitle: add_text(slide, subtitle, 0.98, 4.15, 8.7, 0.75, 16, theme["text"])
+                add_shape(slide, MSO_SHAPE.RECTANGLE, 0.95, 5.65, 0.75 + design_variant * 0.4, 0.055, theme["accent"])
         elif slide_type == "summary":
             add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 13.333, 7.5, theme["bg"])
             add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 0.20, 7.5, theme["accent"])
@@ -1946,11 +2031,38 @@ async def generate_pptx(
                 else:
                     positions = [(0.82,2.55 + j*0.88) for j in range(count)]
                     card_w, card_h = 11.55, 0.70
+                # 同一风格下的四种构图：常规卡片、横向目录、错位网格、主次分栏
+                if design_variant == 1 and count >= 3:
+                    positions = [(0.82, 2.48 + j * 0.62) for j in range(count)]
+                    card_w, card_h = 11.55, 0.50
+                elif design_variant == 2 and count >= 3:
+                    positions = [(0.82 + (j % 2) * 5.90, 2.55 + (j // 2) * 1.35 + (j % 2) * 0.22) for j in range(count)]
+                    card_w, card_h = 5.55, 1.12
+                elif design_variant == 3 and count >= 3:
+                    positions = [(0.82, 2.55)] + [(6.72, 2.55 + (j-1) * 0.88) for j in range(1, count)]
+                    card_w, card_h = 5.55, 0.72
                 for j, point in enumerate(points[:count]):
                     x, y = positions[j]
-                    add_shape(slide, MSO_SHAPE.ROUNDED_RECTANGLE, x, y, card_w, card_h, theme["card"], theme["accent"])
-                    add_text(slide, f"{j+1:02d}", x + 0.16, y + 0.10, 0.52, 0.38, 12, theme["accent"], True)
-                    add_text(slide, point, x + 0.78, y + 0.08, card_w - 0.96, card_h - 0.16, 14 if len(point) > 55 else 17, theme["text"], j == 0)
+                    if style == "科技风":
+                        add_shape(slide, MSO_SHAPE.RECTANGLE, x, y, card_w, card_h, theme["card"], theme["muted"])
+                        add_shape(slide, MSO_SHAPE.RECTANGLE, x, y, 0.07, card_h, theme["accent"])
+                        add_text(slide, f"NODE {j+1:02d}", x + 0.22, y + 0.10, card_w - 0.4, 0.30, 9, theme["accent"], True)
+                        add_text(slide, point, x + 0.22, y + 0.42, card_w - 0.42, card_h - 0.52, 15, theme["text"], True)
+                    elif style == "商务风":
+                        add_shape(slide, MSO_SHAPE.RECTANGLE, x, y, card_w, card_h, theme["card"])
+                        add_text(slide, f"{j+1:02d}", x + 0.20, y + 0.12, 0.65, 0.45, 22, theme["accent"], True)
+                        add_shape(slide, MSO_SHAPE.RECTANGLE, x + 0.95, y + 0.18, 0.025, card_h - 0.36, theme["muted"])
+                        add_text(slide, point, x + 1.15, y + 0.12, card_w - 1.35, card_h - 0.24, 15, theme["text"], j == 0)
+                    elif style == "学术风":
+                        add_shape(slide, MSO_SHAPE.RECTANGLE, x, y, card_w, card_h, theme["card"])
+                        add_text(slide, f"观点 {j+1}", x + 0.16, y + 0.08, card_w - 0.32, 0.28, 10, theme["accent"], True)
+                        add_shape(slide, MSO_SHAPE.RECTANGLE, x + 0.16, y + 0.42, card_w - 0.32, 0.018, theme["muted"])
+                        add_text(slide, point, x + 0.16, y + 0.50, card_w - 0.32, card_h - 0.58, 14, theme["text"])
+                    else:
+                        add_shape(slide, MSO_SHAPE.RECTANGLE, x, y, card_w, card_h, theme["card"])
+                        add_text(slide, f"{j+1:02d}", x + 0.12, y + 0.10, 0.50, 0.38, 12, theme["accent"], True)
+                        add_shape(slide, MSO_SHAPE.RECTANGLE, x + 0.72, y + 0.16, 0.018, card_h - 0.32, theme["muted"])
+                        add_text(slide, point, x + 0.92, y + 0.08, card_w - 1.10, card_h - 0.16, 15, theme["text"], j == 0)
         add_footer(slide, index + 1, len(slides_data))
         add_transition(slide, index)
 
