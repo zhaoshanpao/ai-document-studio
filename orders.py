@@ -826,7 +826,7 @@ async function verifyBackup(){
  try{
   const r=await fetch('/api/admin/backup/verify',{method:'POST',headers:{'X-Admin-Token':token},body:form});
   const d=await r.json();if(!r.ok)throw new Error(d.detail||'验证失败');
-  msg.textContent='验证通过：'+d.orders_count+'条订单、'+d.order_events_count+'条审计事件；完整性检查='+d.integrity_check+'。仅验证，未执行恢复。';
+  msg.textContent='验证通过：'+d.orders_count+'条订单、'+d.order_events_count+'条审计事件、'+d.ai_usage_events_count+'条AI用量记录、'+d.orders_with_output_files_count+'个交付文件；数据库结构版本='+d.schema_version+'；完整性检查='+d.integrity_check+'。仅验证，未执行恢复。';
  }catch(e){msg.textContent='备份验证失败：'+e.message;}
 }
 async function loadOrders(){
