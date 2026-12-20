@@ -14,32 +14,16 @@ from pptx import Presentation
 from pptx.dml.color import RGBColor as PPTRGBColor
 from pptx.util import Inches, Pt as PPTPt
 from orders import router as orders_router, record_ai_usage
+from db_admin import router as db_admin_router
 from security import PublicRateLimitMiddleware
 from customer_page import router as customer_page_router
 
 
-app = FastAPI(title="AI文档工作室", version="0.8.7")
+app = FastAPI(title="AI文档工作室", version="0.8.8")
 app.include_router(orders_router)
 app.include_router(customer_page_router)
+app.include_router(db_admin_router)
 app.add_middleware(PublicRateLimitMiddleware)
-
-API_KEY = os.getenv("AI_API_KEY", "")
-BASE_URL = os.getenv("AI_BASE_URL", "https://api.siliconflow.cn/v1").rstrip("/")
-MODEL = os.getenv("AI_MODEL", "XingChenAGI/Xing4.1-Preview")
-def bounded_int_env(name, default, minimum, maximum):
-    try:
-        value = int(os.getenv(name, str(default)))
-    except (TypeError, ValueError):
-        value = default
-    return max(minimum, min(value, maximum))
-
-
-AI_MAX_PROMPT_CHARS = 40000
-AI_MAX_RESPONSE_CHARS = 150000
-AI_REQUEST_TIMEOUT = bounded_int_env("AI_REQUEST_TIMEOUT", 120, 15, 180)
-AI_MAX_TOKENS = bounded_int_env("AI_MAX_TOKENS", 6000, 256, 6000)
-AI_MAX_CONCURRENT_REQUESTS = bounded_int_env("AI_MAX_CONCURRENT_REQUESTS", 2, 1, 4)
-_AI_SEMAPHORE = asyncio.Semaphore(AI_MAX_CONCURRENT_REQUESTS)
 
 
 # -----------------------------
