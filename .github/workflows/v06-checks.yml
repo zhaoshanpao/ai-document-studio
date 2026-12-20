@@ -15,6 +15,7 @@ on:
       - fix/v0.8.5-order-workflow-quality
       - fix/v0.8.6-backup-verification
       - feat/v0.8.7-ai-usage-metering
+      - feat/v0.8.8-database-diagnostics
   pull_request:
     branches:
       - main
