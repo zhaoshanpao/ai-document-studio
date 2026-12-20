@@ -190,6 +190,14 @@ async def plan_ppt(title, content, style):
     if style not in allowed_styles:
         style = "科技风"
 
+    style_guides = {
+        "科技风": "视觉方向：未来科技产品发布会、深色数据驾驶舱、模块化信息面板、数据可视化和技术示意图。内容要适合仪表盘式布局，优先突出关键指标、系统架构、技术路径。",
+        "商务风": "视觉方向：高管战略简报与咨询公司提案，强调结论先行、清晰层级、左右论证、关键决策和行动建议。内容要适合编辑式排版和经营分析。",
+        "学术风": "视觉方向：学术期刊与研究答辩，强调研究问题、理论依据、方法、证据、结果、局限与参考来源。表达严谨，避免营销口吻。",
+        "简约风": "视觉方向：瑞士国际主义网格与现代编辑设计，强调大留白、少量重点、清晰节奏、短句和极简图形。避免堆叠卡片。",
+    }
+    style_guide = style_guides.get(style, style_guides["科技风"])
+
     prompt = f"""
 你是一名专业的PPT策划师和演示文稿设计师。
 
@@ -197,6 +205,7 @@ async def plan_ppt(title, content, style):
 
 PPT标题：{title}
 设计风格：{style}
+该风格的设计原则：{style_guide}
 
 用户提供的内容：
 {content[:12000]}
@@ -2027,11 +2036,11 @@ async def generate_pptx(
                     positions = [(0.82, 2.48 + j * 0.62) for j in range(count)]
                     card_w, card_h = 11.55, 0.50
                 elif design_variant == 2 and count >= 3:
-                    positions = [(0.82 + (j % 2) * 5.90, 2.55 + (j // 2) * 1.75 + (j % 2) * 0.32) for j in range(count)]
-                    card_w, card_h = 5.55, 1.45
+                    positions = [(0.82 + (j % 2) * 5.90, 2.55 + (j // 2) * 1.35 + (j % 2) * 0.22) for j in range(count)]
+                    card_w, card_h = 5.55, 1.12
                 elif design_variant == 3 and count >= 3:
-                    positions = [(0.82, 2.55)] + [(6.72, 2.55 + (j-1) * 1.12) for j in range(1, count)]
-                    card_w, card_h = 5.55, 0.92
+                    positions = [(0.82, 2.55)] + [(6.72, 2.55 + (j-1) * 0.88) for j in range(1, count)]
+                    card_w, card_h = 5.55, 0.72
                 for j, point in enumerate(points[:count]):
                     x, y = positions[j]
                     if style == "科技风":
