@@ -21,6 +21,7 @@ on:
   pull_request:
     branches:
       - main
+      - feat/v0.8.9-backup-compatibility-checks
       - feature/v0.7-customer-delivery
       - fix/v0.8.2-rate-limit-hardening
       - fix/v0.8.3-ai-cost-guardrails
