@@ -591,6 +591,20 @@ button:disabled {
 .ppt-slide li{margin:3px 0}
 .ppt-slide .slide-number{position:absolute;right:12px;bottom:8px;font-size:10px;opacity:.6}
 .ppt-slide.cover{text-align:left}.ppt-slide.cover h3{font-size:clamp(17px,2.7vw,30px);max-width:90%}
+.ppt-slide:after{content:"";position:absolute;width:34%;aspect-ratio:1;border-radius:50%;right:-13%;top:-28%;background:linear-gradient(135deg,#60a5fa55,#a78bfa22);pointer-events:none}
+.ppt-slide h3,.ppt-slide p,.ppt-slide ul,.ppt-slide .slide-kicker{position:relative;z-index:1}
+.ppt-slide.biz{background:linear-gradient(135deg,#f8fbff 0%,#e9f1fb 58%,#dce8f6 100%)}
+.ppt-slide.academic{background:linear-gradient(135deg,#fbfcf8 0%,#edf4eb 58%,#e1ece3 100%)}
+.ppt-slide.simple{background:linear-gradient(135deg,#fff 0%,#f2f4f7 100%)}
+.ppt-slide.type-comparison{background:linear-gradient(135deg,#132b4b,#244c70 65%,#326c7c)}
+.ppt-slide.type-process,.ppt-slide.type-timeline{background:linear-gradient(135deg,#10243d,#1b4261 62%,#265d70)}
+.ppt-slide.type-quote{background:linear-gradient(135deg,#1c2744,#3b3a67 65%,#5a4778)}
+.ppt-slide.type-stats{background:linear-gradient(135deg,#102b3d,#17556a 62%,#26766f)}
+.ppt-slide.type-summary{background:linear-gradient(135deg,#172e4c,#244d70 62%,#315b78)}
+.ppt-slide.biz.type-comparison,.ppt-slide.academic.type-comparison,.ppt-slide.simple.type-comparison{background:linear-gradient(135deg,#e9f1fb,#d8e6f5)}
+.ppt-slide.biz.type-process,.ppt-slide.academic.type-process,.ppt-slide.simple.type-process,.ppt-slide.biz.type-timeline,.ppt-slide.academic.type-timeline,.ppt-slide.simple.type-timeline{background:linear-gradient(135deg,#f2f7fb,#dcebe9)}
+.ppt-slide.biz.type-quote,.ppt-slide.academic.type-quote,.ppt-slide.simple.type-quote{background:linear-gradient(135deg,#f4f0fb,#e8e2f4)}
+.ppt-slide.biz.type-stats,.ppt-slide.academic.type-stats,.ppt-slide.simple.type-stats{background:linear-gradient(135deg,#edf7f5,#dceeea)}
 .download-link{display:inline-block;margin-top:10px;padding:10px 16px;border-radius:8px;background:#e8f1ff;color:#1d4ed8;text-decoration:none;font-weight:700}
 .checkout-panel{margin-top:16px;padding:18px;border:1px solid #bfdbfe;border-radius:12px;background:#eff6ff;color:#1e293b}
 .checkout-panel[hidden]{display:none}.checkout-panel .checkout-row{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap}
@@ -960,8 +974,11 @@ function applyTemplate() {
 const PRODUCT_ORDER_STORAGE_KEY = "ads_product_orders_v1";
 const PRODUCT_ORDER_VAULT_KEY = "ads_product_order_vault_v1";
 function readProductOrders() {
-    try { return JSON.parse(localStorage.getItem(PRODUCT_ORDER_STORAGE_KEY) || sessionStorage.getItem(PRODUCT_ORDER_STORAGE_KEY) || "{}"); }
-    catch (_) { return {}; }
+    try {
+        const orders=JSON.parse(localStorage.getItem(PRODUCT_ORDER_STORAGE_KEY) || sessionStorage.getItem(PRODUCT_ORDER_STORAGE_KEY) || "{}");
+        Object.values(orders).forEach(order=>{if(order&&order.order_no&&order.customer_token)rememberProductOrder(order);});
+        return orders;
+    } catch (_) { return {}; }
 }
 function saveProductOrders(orders) {
     localStorage.setItem(PRODUCT_ORDER_STORAGE_KEY, JSON.stringify(orders));
@@ -1235,9 +1252,10 @@ document.getElementById("wordDownloadForm").addEventListener("submit", async fun
 });
 function pptSlideHtml(slide,index,style,total) {
     const themeClass=style==="商务风"?"biz":style==="学术风"?"academic":style==="简约风"?"simple":"";
+    const typeClass="type-"+String(slide.type||"content").replace(/[^a-z-]/g,"");
     const points=(slide.points||[]).map(p=>"<li>"+escapeHTML(String(p))+"</li>").join("");
     const cover=index===0||slide.type==="cover";
-    return '<article class="ppt-slide '+themeClass+(cover?' cover':'')+'"><div class="slide-kicker">'+(cover?'PRESENTATION':'AI DOCUMENT STUDIO')+'</div><h3>'+escapeHTML(slide.title||"")+'</h3>'+(slide.subtitle?'<p>'+escapeHTML(slide.subtitle)+'</p>':'')+(points?'<ul>'+points+'</ul>':'')+'<span class="slide-number">'+(index+1)+' / '+total+'</span></article>';
+    return '<article class="ppt-slide '+themeClass+' '+typeClass+(cover?' cover':'')+'"><div class="slide-kicker">'+(cover?'PRESENTATION':'AI DOCUMENT STUDIO')+'</div><h3>'+escapeHTML(slide.title||"")+'</h3>'+(slide.subtitle?'<p>'+escapeHTML(slide.subtitle)+'</p>':'')+(points?'<ul>'+points+'</ul>':'')+'<span class="slide-number">'+(index+1)+' / '+total+'</span></article>';
 }
 async function previewPPT() {
     const form=document.getElementById("pptForm"), button=form.querySelector('button[onclick="previewPPT()"]'), area=document.getElementById("pptPreviewArea"), meta=document.getElementById("pptPreviewMeta");
