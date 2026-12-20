@@ -17,14 +17,16 @@ from orders import router as orders_router, record_ai_usage
 from db_admin import router as db_admin_router
 from task_admin import router as task_admin_router
 from payment_review import router as payment_review_router
-from product_payments import router as product_payments_router, require_paid_product, mark_product_order_used
+from product_payments import router as product_payments_router, require_paid_product, mark_product_order_used, record_product_generation
 from security import PublicRateLimitMiddleware
 from customer_page import router as customer_page_router
+from history_page import router as history_page_router
 
 
 app = FastAPI(title="AI文档工作室", version="0.9.3")
 app.include_router(orders_router)
 app.include_router(customer_page_router)
+app.include_router(history_page_router)
 app.include_router(db_admin_router)
 app.include_router(task_admin_router)
 app.include_router(payment_review_router)
@@ -589,12 +591,31 @@ button:disabled {
 .ppt-slide li{margin:3px 0}
 .ppt-slide .slide-number{position:absolute;right:12px;bottom:8px;font-size:10px;opacity:.6}
 .ppt-slide.cover{text-align:left}.ppt-slide.cover h3{font-size:clamp(17px,2.7vw,30px);max-width:90%}
+.ppt-slide:after{content:"";position:absolute;width:34%;aspect-ratio:1;border-radius:50%;right:-13%;top:-28%;background:linear-gradient(135deg,#60a5fa55,#a78bfa22);pointer-events:none}
+.ppt-slide h3,.ppt-slide p,.ppt-slide ul,.ppt-slide .slide-kicker{position:relative;z-index:1}
+.ppt-slide.biz{background:linear-gradient(135deg,#f8fbff 0%,#e9f1fb 58%,#dce8f6 100%)}
+.ppt-slide.academic{background:linear-gradient(135deg,#fbfcf8 0%,#edf4eb 58%,#e1ece3 100%)}
+.ppt-slide.simple{background:linear-gradient(135deg,#fff 0%,#f2f4f7 100%)}
+.ppt-slide.type-comparison{background:linear-gradient(135deg,#132b4b,#244c70 65%,#326c7c)}
+.ppt-slide.type-process,.ppt-slide.type-timeline{background:linear-gradient(135deg,#10243d,#1b4261 62%,#265d70)}
+.ppt-slide.type-quote{background:linear-gradient(135deg,#1c2744,#3b3a67 65%,#5a4778)}
+.ppt-slide.type-stats{background:linear-gradient(135deg,#102b3d,#17556a 62%,#26766f)}
+.ppt-slide.type-summary{background:linear-gradient(135deg,#172e4c,#244d70 62%,#315b78)}
+.ppt-slide.biz.type-comparison,.ppt-slide.academic.type-comparison,.ppt-slide.simple.type-comparison{background:linear-gradient(135deg,#e9f1fb,#d8e6f5)}
+.ppt-slide.biz.type-process,.ppt-slide.academic.type-process,.ppt-slide.simple.type-process,.ppt-slide.biz.type-timeline,.ppt-slide.academic.type-timeline,.ppt-slide.simple.type-timeline{background:linear-gradient(135deg,#f2f7fb,#dcebe9)}
+.ppt-slide.biz.type-quote,.ppt-slide.academic.type-quote,.ppt-slide.simple.type-quote{background:linear-gradient(135deg,#f4f0fb,#e8e2f4)}
+.ppt-slide.biz.type-stats,.ppt-slide.academic.type-stats,.ppt-slide.simple.type-stats{background:linear-gradient(135deg,#edf7f5,#dceeea)}
 .download-link{display:inline-block;margin-top:10px;padding:10px 16px;border-radius:8px;background:#e8f1ff;color:#1d4ed8;text-decoration:none;font-weight:700}
 .checkout-panel{margin-top:16px;padding:18px;border:1px solid #bfdbfe;border-radius:12px;background:#eff6ff;color:#1e293b}
 .checkout-panel[hidden]{display:none}.checkout-panel .checkout-row{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap}
 .checkout-panel img{width:190px;max-width:45vw;border-radius:10px;background:white;padding:8px}
 .checkout-panel code{font-size:13px;overflow-wrap:anywhere}.checkout-panel .checkout-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .checkout-panel button{margin:0}.checkout-muted{color:#475569;font-size:13px;white-space:pre-wrap}
+.generation-progress{margin:12px 0;padding:14px 16px;border:1px solid #c7d2fe;border-radius:12px;background:linear-gradient(120deg,#eff6ff,#f5f3ff);color:#26364b}
+.generation-progress[hidden]{display:none}.progress-track{height:8px;background:#dbe4f3;border-radius:99px;overflow:hidden;margin:10px 0}
+.progress-track span{display:block;height:100%;width:38%;border-radius:99px;background:linear-gradient(90deg,#2563eb,#8b5cf6,#06b6d4);animation:progress-flow 1.35s ease-in-out infinite}
+@keyframes progress-flow{0%{transform:translateX(-110%)}100%{transform:translateX(290%)}}
+.progress-caption{font-size:12px;color:#64748b}
 @media(max-width:650px){.ppt-slide-grid{grid-template-columns:1fr}.word-paper{padding:28px 22px}.word-paper .doc-title{font-size:21px}.checkout-panel img{width:150px}}
 
 </style>
@@ -607,7 +628,7 @@ button:disabled {
     <div class="header">
         <h1>AI文档工作室</h1>
         <p>让AI帮助你完成写作、Word文档和PPT制作</p>
-        <p><a href="/order-status">查询订单进度 / 下载交付文件</a></p>
+        <p><a href="/order-status">查询订单进度</a>　·　<a href="/history">历史订单 / 历史生成</a></p>
         <section class="pricing"><div class="pricing-head"><span>透明定价</span><small>按需选择 · 价格以订单确认为准</small></div><div class="price-grid">
         <article><b>AI文章生成</b><strong>¥0.10</strong><small>每次生成一篇文章</small></article>
         <article><b>Word专业文档</b><strong>¥2.90</strong><small>排版优化 · DOCX下载</small></article>
@@ -951,12 +972,30 @@ function applyTemplate() {
 
 }
 const PRODUCT_ORDER_STORAGE_KEY = "ads_product_orders_v1";
+const PRODUCT_ORDER_VAULT_KEY = "ads_product_order_vault_v1";
 function readProductOrders() {
-    try { return JSON.parse(sessionStorage.getItem(PRODUCT_ORDER_STORAGE_KEY) || "{}"); }
-    catch (_) { return {}; }
+    try {
+        const orders=JSON.parse(localStorage.getItem(PRODUCT_ORDER_STORAGE_KEY) || sessionStorage.getItem(PRODUCT_ORDER_STORAGE_KEY) || "{}");
+        Object.values(orders).forEach(order=>{if(order&&order.order_no&&order.customer_token)rememberProductOrder(order);});
+        return orders;
+    } catch (_) { return {}; }
 }
 function saveProductOrders(orders) {
+    localStorage.setItem(PRODUCT_ORDER_STORAGE_KEY, JSON.stringify(orders));
     sessionStorage.setItem(PRODUCT_ORDER_STORAGE_KEY, JSON.stringify(orders));
+}
+function rememberProductOrder(order) {
+    try {
+        const vault=JSON.parse(localStorage.getItem(PRODUCT_ORDER_VAULT_KEY)||"[]");
+        const next=vault.filter(item=>item.order_no!==order.order_no);
+        next.unshift({order_no:order.order_no,customer_token:order.customer_token,product:order.product,title:order.title||"",product_name:order.product_name||"",amount:order.amount||0,created_at:order.created_at||new Date().toISOString()});
+        localStorage.setItem(PRODUCT_ORDER_VAULT_KEY,JSON.stringify(next.slice(0,100)));
+    } catch (_) {}
+}
+function showGenerationProgress(target,message) {
+    const el=typeof target==="string"?document.getElementById(target):target;
+    if(!el)return;
+    el.innerHTML='<div class="generation-progress" role="status"><strong>'+escapeHTML(message||"正在处理中…")+'</strong><div class="progress-track"><span></span></div><div class="progress-caption">正在与AI服务通信并处理文件，请不要关闭页面。此处为动态处理指示，不代表精确完成百分比。</div></div>';
 }
 function renderProductCheckout(order) {
     const panel=document.getElementById("productCheckout");
@@ -976,6 +1015,7 @@ async function createProductOrder(product,title) {
     if(!response.ok||!data.success)throw new Error(data.detail||"创建产品订单失败");
     const order={...data,product,title:(title||"").slice(0,200)};
     const all=readProductOrders();all[product]=order;saveProductOrders(all);
+    rememberProductOrder(order);
     renderProductCheckout(order);
     return order;
 }
@@ -1111,7 +1151,7 @@ async function generateAI() {
     if(!productToken){status.textContent="文章订单已创建，请按付款指引付款并查询到账；核验通过后再次点击生成。";return;}
 
     button.disabled = true;
-    status.textContent = "AI正在创作，请稍候……";
+    showGenerationProgress(status,"AI正在生成文章…");
 
     document.getElementById("previewArea").style.display = "none";
 
@@ -1197,7 +1237,7 @@ document.getElementById("wordDownloadForm").addEventListener("submit", async fun
     try { productToken = await ensureProductPaid("word", form.elements.title.value.trim()); }
     catch(error){status.textContent="订单创建失败："+error.message;return;}
     if(!productToken){status.textContent="Word订单已创建，请付款并查询到账；核验通过后再次点击下载。";return;}
-    button.disabled=true; status.textContent="正在生成DOCX文件…";
+    button.disabled=true; showGenerationProgress(status,"正在排版并生成Word文档…");
     try {
         const response=await fetch("/generate-docx",{method:"POST",headers:{"X-Product-Token":productToken},body:new FormData(form)});
         if(!response.ok){let d={};try{d=await response.json()}catch(_){} throw new Error(d.detail||"Word生成失败");}
@@ -1212,9 +1252,10 @@ document.getElementById("wordDownloadForm").addEventListener("submit", async fun
 });
 function pptSlideHtml(slide,index,style,total) {
     const themeClass=style==="商务风"?"biz":style==="学术风"?"academic":style==="简约风"?"simple":"";
+    const typeClass="type-"+String(slide.type||"content").replace(/[^a-z-]/g,"");
     const points=(slide.points||[]).map(p=>"<li>"+escapeHTML(String(p))+"</li>").join("");
     const cover=index===0||slide.type==="cover";
-    return '<article class="ppt-slide '+themeClass+(cover?' cover':'')+'"><div class="slide-kicker">'+(cover?'PRESENTATION':'AI DOCUMENT STUDIO')+'</div><h3>'+escapeHTML(slide.title||"")+'</h3>'+(slide.subtitle?'<p>'+escapeHTML(slide.subtitle)+'</p>':'')+(points?'<ul>'+points+'</ul>':'')+'<span class="slide-number">'+(index+1)+' / '+total+'</span></article>';
+    return '<article class="ppt-slide '+themeClass+' '+typeClass+(cover?' cover':'')+'"><div class="slide-kicker">'+(cover?'PRESENTATION':'AI DOCUMENT STUDIO')+'</div><h3>'+escapeHTML(slide.title||"")+'</h3>'+(slide.subtitle?'<p>'+escapeHTML(slide.subtitle)+'</p>':'')+(points?'<ul>'+points+'</ul>':'')+'<span class="slide-number">'+(index+1)+' / '+total+'</span></article>';
 }
 async function previewPPT() {
     const form=document.getElementById("pptForm"), button=form.querySelector('button[onclick="previewPPT()"]'), area=document.getElementById("pptPreviewArea"), meta=document.getElementById("pptPreviewMeta");
@@ -1223,7 +1264,7 @@ async function previewPPT() {
     try { productToken = await ensureProductPaid("ppt", form.elements.title.value.trim()); }
     catch(error){meta.textContent="订单创建失败："+error.message;return;}
     if(!productToken){meta.textContent="PPT订单已创建，请付款并查询到账；核验通过后再次生成预览。";return;}
-    button.disabled=true;meta.textContent="AI正在规划页面…";
+    button.disabled=true;showGenerationProgress(meta,"AI正在规划PPT结构与页面…");
     try{
         const response=await fetch("/api/preview-pptx",{method:"POST",headers:{"X-Product-Token":productToken},body:new FormData(form)});
         const data=await response.json();
@@ -1243,7 +1284,7 @@ document.getElementById("pptForm").addEventListener("submit",async function(e){
     try { productToken = await ensureProductPaid("ppt", form.elements.title.value.trim()); }
     catch(error){status.textContent="订单创建失败："+error.message;return;}
     if(!productToken){status.textContent="PPT订单已创建，请付款并查询到账；核验通过后再次点击下载。";return;}
-    button.disabled=true;status.textContent="正在生成PPT，请稍候…";
+    button.disabled=true;showGenerationProgress(status,"正在生成PPT文件…");
     try{
         const payload=new FormData(form);
         const cached=window.lastPptPreview;
@@ -1353,6 +1394,8 @@ async def ai_write(
 
     try:
         result = await ask_ai(prompt)
+        article_blob = result.encode("utf-8")
+        record_product_generation("article", x_product_token, topic, clean_filename(topic) + ".md", "text/markdown; charset=utf-8", article_blob)
         mark_product_order_used("article", x_product_token)
 
         return {
@@ -1564,15 +1607,14 @@ async def generate_docx(
     doc.save(buffer)
 
     filename = clean_filename(title) + ".docx"
+    output_blob = buffer.getvalue()
+    output_mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
     if request is not None:
+        record_product_generation("word", x_product_token, title, filename, output_mime, output_blob)
         mark_product_order_used("word", x_product_token)
 
-    return file_response(
-        buffer.getvalue(),
-        filename,
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    )
+    return file_response(output_blob, filename, output_mime)
 
 
 # -----------------------------
@@ -1730,6 +1772,26 @@ async def generate_pptx(
         add_text(slide, "AI DOCUMENT STUDIO", 0.72, 7.08, 3.0, 0.20, 8, theme["muted"])
         add_text(slide, f"{index:02d}  /  {total:02d}", 11.55, 7.04, 1.0, 0.25, 9, theme["muted"], align=PP_ALIGN.RIGHT)
 
+    def add_visual_background(slide, index):
+        # 低对比度抽象图形、柔和圆形与边缘纹理，避免整套页面只有纯色底。
+        tint_a = tuple(max(0, min(255, int(c * 0.62 + 255 * 0.38))) for c in theme["accent"])
+        tint_b = tuple(max(0, min(255, int(c * 0.78 + theme["bg"][i] * 0.22))) for i, c in enumerate(theme["accent"]))
+        def set_alpha(shape, alpha):
+            solid = shape.fill._xPr.solidFill
+            if solid is not None and len(solid):
+                alpha_node = OxmlElement("a:alpha")
+                alpha_node.set("val", str(alpha))
+                solid[0].append(alpha_node)
+        patterns = [
+            [(MSO_SHAPE.OVAL,10.75,-1.15,3.55,3.55,tint_a,14500),(MSO_SHAPE.OVAL,11.65,0.25,1.55,1.55,tint_b,21000),(MSO_SHAPE.OVAL,-1.05,6.05,2.65,2.65,tint_b,13000),(MSO_SHAPE.RECTANGLE,9.55,6.92,3.5,0.08,theme["accent"],24000)],
+            [(MSO_SHAPE.OVAL,10.8,4.95,3.2,3.2,tint_a,13500),(MSO_SHAPE.OVAL,11.75,5.65,1.65,1.65,tint_b,22000),(MSO_SHAPE.RECTANGLE,0,6.88,4.1,0.10,theme["accent"],18000),(MSO_SHAPE.RECTANGLE,12.72,0,0.10,2.5,tint_b,18000)],
+            [(MSO_SHAPE.OVAL,-1.25,-1.15,3.25,3.25,tint_a,12500),(MSO_SHAPE.OVAL,-0.55,-0.48,1.85,1.85,tint_b,19000),(MSO_SHAPE.OVAL,11,5.45,3,3,tint_a,14000),(MSO_SHAPE.RECTANGLE,9.65,0,3.68,0.07,theme["accent"],22000)]
+        ]
+        for shape_type,x,y,w,h,color,alpha in patterns[index % len(patterns)]:
+            shape=add_shape(slide,shape_type,x,y,w,h,color)
+            set_alpha(shape,alpha)
+
+
     # 4. 逐页生成：根据内容类型切换版式，而不是重复同一种项目符号页
     for index, item in enumerate(slides_data):
         slide = prs.slides.add_slide(prs.slide_layouts[6])
@@ -1739,6 +1801,7 @@ async def generate_pptx(
         subtitle = item.get("subtitle", "")
         slide.background.fill.solid()
         slide.background.fill.fore_color.rgb = PPTRGBColor(*theme["bg"])
+        add_visual_background(slide, index)
 
         if index == 0 or slide_type == "cover":
             # 大标题封面 + 装饰色块与线条
@@ -1829,12 +1892,11 @@ async def generate_pptx(
     prs.save(buffer)
 
     filename = clean_filename(title) + ".pptx"
+    output_blob = buffer.getvalue()
+    output_mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
     if request is not None:
+        record_product_generation("ppt", x_product_token, title, filename, output_mime, output_blob)
         mark_product_order_used("ppt", x_product_token)
 
-    return file_response(
-        buffer.getvalue(),
-        filename,
-        "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-    )
+    return file_response(output_blob, filename, output_mime)
