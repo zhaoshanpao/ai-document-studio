@@ -16,6 +16,7 @@ on:
       - fix/v0.8.6-backup-verification
       - feat/v0.8.7-ai-usage-metering
       - feat/v0.8.8-database-diagnostics
+      - feat/v0.8.9-backup-compatibility-checks
   pull_request:
     branches:
       - main
