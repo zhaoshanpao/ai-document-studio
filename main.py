@@ -215,7 +215,7 @@ PPT标题：{title}
 1. 根据主题复杂度生成8至12页，内容不足时宁可精简，不得凑页。
 2. 采用“封面—目录/背景—核心分析—案例/方案—总结展望”的叙事结构。
 3. 每页只表达一个核心观点，标题使用结论式表达。
-4. 页面类型必须有明显变化，按内容选择：content（要点卡片）、comparison（对比）、process（步骤流程）、timeline（时间线）、quote（观点金句）、stats（关键数字/指标）、summary（总结）、cover（封面）；不要连续三页使用同一种类型。
+4. 页面类型必须有明显变化，按内容选择：content（要点/解释）、comparison（对比）、process（步骤流程）、timeline（时间线）、quote（观点金句）、stats（关键数字/指标）、matrix（四象限/矩阵）、diagram（关系/结构图）、section（章节过渡）、summary（总结）、cover（封面）。整份PPT至少使用4种正文页面类型；相邻页面不得重复类型；连续两页不得都使用普通content。
 5. 每页安排2至4条有信息量的要点，优先短句，避免整段照搬文章。
 6. 至少安排三种不同版式：左右对比、流程步骤、时间线、重点数字、案例卡片、引用金句、章节分隔；只在材料支持时使用。
 7. 每页可提供subtitle作为补充说明；points尽量控制在每条40字以内。
@@ -367,7 +367,7 @@ PPT标题：{title}
             if str(point).strip()
         ]
 
-        allowed_types = {"cover", "content", "comparison", "process", "timeline", "quote", "stats", "summary"}
+        allowed_types = {"cover", "content", "comparison", "process", "timeline", "quote", "stats", "matrix", "diagram", "section", "summary"}
         slide_type = str(item.get("type", "content")).lower()
         if slide_type not in allowed_types:
             slide_type = "content"
@@ -798,7 +798,6 @@ button:disabled {
         <button type="button" onclick="optimizeAI('polish')">
             ✨ AI润色
         </button>
-
         <button type="button" onclick="optimizeAI('expand')">
             📝 内容扩写
         </button>
@@ -1597,7 +1596,6 @@ async def ai_optimize(
             "success": True,
             "content": result
         }
-
     except Exception as e:
         print(
             f"AI优化异常：{type(e).__name__}: {e}",
@@ -2202,7 +2200,69 @@ async def generate_pptx(
             if subtitle:
                 add_text(slide, subtitle, 0.78, 1.88, 11.7, 0.42, 11, theme["muted"])
 
-            if slide_type == "quote":
+            if slide_type == "section":
+                # 章节过渡页：以大号章节编号和强留白打断连续信息页
+                chapter_no = max(1, index)
+                if style == "科技风":
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 0.82, 2.18, 0.14, 3.55, theme["accent"])
+                    add_text(slide, f"MODULE / {chapter_no:02d}", 1.25, 2.12, 4.2, 0.42, 12, theme["accent"], True)
+                    add_text(slide, slide_title, 1.20, 2.78, 10.5, 1.35, 34, theme["title"], True)
+                    add_text(slide, subtitle or "核心内容展开", 1.25, 4.42, 8.8, 0.62, 16, theme["text"])
+                    for k in range(5):
+                        add_shape(slide, MSO_SHAPE.RECTANGLE, 9.65+k*0.42, 5.65, 0.18, 0.18+(k%2)*0.22, theme["accent"])
+                elif style == "商务风":
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 0.82, 2.15, 2.0, 3.55, theme["accent"])
+                    add_text(slide, f"PART\n{chapter_no:02d}", 1.05, 2.75, 1.55, 1.3, 25, theme["card"], True, PP_ALIGN.CENTER)
+                    add_text(slide, slide_title, 3.35, 2.72, 8.4, 1.35, 32, theme["title"], True)
+                    add_text(slide, subtitle or "关键议题与行动方向", 3.42, 4.35, 7.8, 0.65, 15, theme["text"])
+                elif style == "学术风":
+                    add_text(slide, f"SECTION {chapter_no:02d}  /  研究章节", 0.95, 2.15, 8.0, 0.4, 12, theme["accent"], True)
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 0.95, 2.78, 0.85, 0.055, theme["accent"])
+                    add_text(slide, slide_title, 0.95, 3.15, 10.5, 1.25, 32, theme["title"], True)
+                    add_text(slide, subtitle or "本章节内容提要", 0.98, 4.72, 9.0, 0.55, 15, theme["text"])
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 0.95, 5.75, 11.1, 0.018, theme["muted"])
+                else:
+                    add_text(slide, f"{chapter_no:02d}", 0.95, 2.05, 2.2, 1.65, 64, theme["accent"], True)
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, 3.05, 2.35, 0.025, 2.9, theme["muted"])
+                    add_text(slide, slide_title, 3.55, 2.62, 8.4, 1.25, 32, theme["title"], True)
+                    add_text(slide, subtitle or "章节重点", 3.6, 4.15, 7.4, 0.62, 15, theme["text"])
+            elif slide_type == "diagram":
+                # 中心主题 + 环绕关系节点；不是把要点继续堆成卡片
+                nodes = points[:5] or [subtitle or slide_title]
+                cx, cy = 6.65, 4.15
+                center_color = theme["accent"]
+                add_shape(slide, MSO_SHAPE.OVAL, cx-1.05, cy-0.72, 2.1, 1.44, center_color)
+                add_text(slide, slide_title[:18], cx-0.88, cy-0.48, 1.76, 0.92, 15, theme["bg"] if style == "科技风" else (255,255,255), True, PP_ALIGN.CENTER)
+                import math
+                radius_x, radius_y = 4.25, 1.72
+                for j, point in enumerate(nodes):
+                    angle = -math.pi/2 + (2*math.pi*j/len(nodes))
+                    nx = cx + math.cos(angle)*radius_x
+                    ny = cy + math.sin(angle)*radius_y
+                    # 连接线用细矩形近似，方向交替，节点位置保持在画布内
+                    add_shape(slide, MSO_SHAPE.OVAL, nx-0.07, ny-0.07, 0.14, 0.14, theme["accent"])
+                    box_w, box_h = 2.55, 0.88
+                    bx = min(10.55, max(0.25, nx-box_w/2))
+                    by = min(5.72, max(2.25, ny-0.44))
+                    add_shape(slide, MSO_SHAPE.RECTANGLE, bx, by, box_w, box_h, theme["card"], theme["muted"])
+                    add_text(slide, f"{j+1:02d}", bx+0.10, by+0.08, 0.42, 0.25, 9, theme["accent"], True)
+                    add_text(slide, point, bx+0.12, by+0.32, box_w-0.24, 0.48, 11, theme["text"], True)
+            elif slide_type == "matrix":
+                # 2x2矩阵：用于维度分析、优先级、利弊或四类归纳
+                matrix_points = (points + ["待补充"]*4)[:4]
+                labels = ["01 / 关键维度", "02 / 主要机会", "03 / 现实挑战", "04 / 行动建议"]
+                for j, point in enumerate(matrix_points):
+                    col, row = j % 2, j // 2
+                    x, y = 0.95 + col*5.85, 2.42 + row*1.82
+                    if style == "简约风":
+                        add_text(slide, f"0{j+1}", x, y, 0.82, 0.72, 30, theme["accent"], True)
+                        add_text(slide, point, x+0.95, y+0.04, 4.05, 0.92, 16, theme["text"], j == 0)
+                        add_shape(slide, MSO_SHAPE.RECTANGLE, x, y+1.18, 5.1, 0.018, theme["muted"])
+                    else:
+                        add_shape(slide, MSO_SHAPE.RECTANGLE, x, y, 5.35, 1.48, theme["card"], theme["muted"])
+                        add_text(slide, labels[j], x+0.22, y+0.14, 4.85, 0.28, 10, theme["accent"], True)
+                        add_text(slide, point, x+0.22, y+0.52, 4.88, 0.78, 15, theme["text"], j == 0)
+            elif slide_type == "quote":
                 quote = points[0] if points else subtitle or slide_title
                 add_shape(slide, MSO_SHAPE.ROUNDED_RECTANGLE, 0.95, 2.55, 11.4, 3.0, theme["card"], theme["accent"])
                 add_text(slide, "“", 1.35, 2.55, 1.0, 1.0, 58, theme["accent"], True)
