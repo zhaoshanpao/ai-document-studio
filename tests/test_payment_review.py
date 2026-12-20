@@ -10,6 +10,8 @@ os.environ['ADMIN_TOKEN'] = 'payment-test-admin'
 
 from fastapi.testclient import TestClient
 from main import app
+import orders
+orders.ADMIN_TOKEN = 'payment-test-admin'
 from orders import connect_db
 
 client = TestClient(app)
