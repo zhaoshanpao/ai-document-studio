@@ -33,8 +33,8 @@ def test_db_health_reports_sqlite_schema_and_counts():
     assert data["backend"] == "sqlite"
     assert data["healthy"] is True
     assert data["integrity_check"] == "ok"
-    assert data["schema_version"] == 1
-    assert data["supported_schema_version"] == 1
+    assert data["schema_version"] == 2
+    assert data["supported_schema_version"] == 2
     assert data["postgresql_supported"] is False
     assert data["record_counts"]["orders"] == 0
     assert "durability_warning" in data
@@ -46,7 +46,7 @@ def test_schema_migration_is_idempotent():
     apply_schema_migrations()
     apply_schema_migrations()
     with connect_db() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
         rows = conn.execute(
             "SELECT version FROM schema_migrations ORDER BY version"
         ).fetchall()
