@@ -8,9 +8,11 @@ import socket
 import time
 
 from orders import connect_db
+from db_admin import apply_schema_migrations
 from task_queue import claim_task, complete_task, fail_task
 
 _STOP = False
+apply_schema_migrations()
 
 
 def _stop(_signum, _frame):
