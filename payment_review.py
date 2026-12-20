@@ -61,10 +61,10 @@ async def confirm_order_payment(
         if order["payment_status"] != "confirmed":
             conn.execute(
                 """UPDATE orders
-                   SET payment_status='confirmed', payment_amount=?, payment_method=?,
+                   SET payment_status='confirmed', payment_amount=?, revenue=?, payment_method=?,
                        payment_reference=?, payment_confirmed_at=?, updated_at=?
                    WHERE order_no=? AND payment_status='unpaid'""",
-                (round(body.amount, 2), body.method, reference, now, now, order_no),
+                (round(body.amount, 2), round(body.amount, 2), body.method, reference, now, now, order_no),
             )
             conn.execute(
                 """INSERT INTO order_events (order_no, event_type, detail, created_at)
