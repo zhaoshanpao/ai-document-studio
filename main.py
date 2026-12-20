@@ -197,15 +197,15 @@ PPT标题：{title}
 
 请遵守以下要求：
 
-1. 根据内容自动决定合理的幻灯片数量，通常为6至12页。
-2. 第一页必须是封面。
-3. 内容按照逻辑划分，避免大段文字堆积。
-4. 每页设置一个清晰的标题。
-5. 每页安排2至5个简洁的要点。
-6. 根据内容安排目录页、章节页、普通内容页和总结页。
-7. 不要编造用户材料中没有依据的数据、研究结果或事实。
-8. 语言专业、简洁，适合正式演示。
-9. 最后一页应当是总结或展望。
+1. 根据主题复杂度生成8至12页，内容不足时宁可精简，不得凑页。
+2. 页面顺序采用“封面—目录/背景—核心分析—案例/方案—总结展望”的叙事结构。
+3. 每页只表达一个核心观点，标题应是结论式标题，而非空泛栏目名。
+4. 每页安排2至4条有信息量的要点，避免整段照搬文章。
+5. 至少安排两种不同内容组织方式：对比、步骤、时间线、问题-方案、案例拆解等；只在材料支持时使用。
+6. 对重要概念给出解释，对方案给出可执行步骤，对结论给出依据。
+7. 不得编造数据、案例、研究结果或来源；缺少依据时明确标注“待补充”。
+8. 语言专业、简洁，适合现场演示；避免机械套话。
+9. 最后一页必须给出有内容的总结与下一步建议。
 
 请严格按照以下JSON格式返回，不要输出Markdown代码块或其他解释：
 
@@ -1536,36 +1536,46 @@ async def generate_pptx(
                 theme["accent"]
             )
 
-            # 根据要点数量自动调整布局
-            if len(points) <= 3:
-                card_height = 1.0
-                gap = 0.35
-                start_y = 2.65
-            else:
-                card_height = 0.62
-                gap = 0.2
-                start_y = 2.55
+            # 双栏信息卡片：让页面更有层次，避免整页重复项目符号
+            from pptx.enum.shapes import MSO_SHAPE
+            from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+            count = max(1, min(len(points), 6))
+            columns = 2 if count >= 3 else count
+            rows = (count + columns - 1) // columns
+            card_w = 5.72 if columns == 2 else 11.55
+            card_h = 1.12 if rows >= 3 else (1.42 if rows == 2 else 2.05)
+            gap_x, gap_y = 0.32, 0.22
+            start_x = 0.78
+            start_y = 2.42 if rows >= 3 else 2.72
 
-            for point_index, point in enumerate(points):
-
-                y = start_y + point_index * (
-                    card_height + gap
+            for point_index, point in enumerate(points[:6]):
+                col = point_index % columns
+                row = point_index // columns
+                x = start_x + col * (card_w + gap_x)
+                y = start_y + row * (card_h + gap_y)
+                card = slide.shapes.add_shape(
+                    MSO_SHAPE.ROUNDED_RECTANGLE,
+                    Inches(x), Inches(y), Inches(card_w), Inches(card_h)
                 )
-
-                add_rectangle(
-                    slide,
-                    0.9, y, 0.12, card_height,
-                    theme["accent"]
+                card.fill.solid()
+                card.fill.fore_color.rgb = PPTRGBColor(28, 45, 70) if style == "科技风" else PPTRGBColor(255, 255, 255)
+                card.line.color.rgb = PPTRGBColor(*theme["accent"])
+                marker = slide.shapes.add_shape(
+                    MSO_SHAPE.OVAL,
+                    Inches(x + 0.18), Inches(y + 0.23), Inches(0.42), Inches(0.42)
                 )
-
-                add_text(
-                    slide,
-                    point,
-                    1.25, y + 0.05,
-                    10.9, card_height - 0.05,
-                    18 if len(points) > 3 else 21,
-                    theme["text"]
+                marker.fill.solid()
+                marker.fill.fore_color.rgb = PPTRGBColor(*theme["accent"])
+                marker.line.fill.background()
+                add_text(slide, f"{point_index + 1:02d}", x + 0.205, y + 0.255, 0.36, 0.25, 10, (255, 255, 255), True)
+                box = add_text(
+                    slide, point, x + 0.78, y + 0.14,
+                    card_w - 0.98, card_h - 0.24,
+                    16 if len(point) > 55 else 18, theme["text"]
                 )
+                box.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
+                for paragraph in box.text_frame.paragraphs:
+                    paragraph.alignment = PP_ALIGN.LEFT
 
         # 页码
         add_text(
