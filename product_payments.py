@@ -228,10 +228,91 @@ async def confirm_product_payment(
 async def product_payment_admin_page():
     return HTMLResponse("""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>自助产品订单核验</title>
-<style>body{font-family:Arial,"Microsoft YaHei",sans-serif;background:#f4f6fa;color:#202938;margin:0;padding:24px}main{max-width:900px;margin:auto}.panel,article{background:#fff;padding:18px;border-radius:12px;margin:12px 0}input,select{padding:9px;border:1px solid #ccd3df;border-radius:7px;margin:5px}button{padding:9px 14px;background:#2563eb;color:#fff;border:0;border-radius:7px;cursor:pointer}.warn{color:#9a3412}article{display:grid;grid-template-columns:1fr 110px 120px auto;gap:8px;align-items:center}@media(max-width:700px){article{grid-template-columns:1fr}}</style>
-<main><h1>自助产品订单核验</h1><section class="panel"><label>管理员口令 <input id="token" type="password" autocomplete="current-password"></label><button id="loadBtn" type="button" onclick="loadProductOrders()">加载订单</button><p class="warn">必须先在支付宝/微信收款账户核实真实到账。不要依据用户口头说明或付款截图确认。核验金额必须与订单金额一致。</p><div id="msg">仅管理员可用。</div></section><div id="items"></div></main>
+<style>body{font-family:Arial,"Microsoft YaHei",sans-serif;background:#f4f6fa;color:#202938;margin:0;padding:24px}main{max-width:900px;margin:auto}.panel,article{background:#fff;padding:18px;border-radius:12px;margin:12px 0}input,select{padding:9px;border:1px solid #ccd3df;border-radius:7px;margin:5px}button{padding:9px 14px;background:#2563eb;color:#fff;border:0;border-radius:7px;cursor:pointer}button:disabled{opacity:.55;cursor:wait}.warn{color:#9a3412}article{display:grid;grid-template-columns:1fr 240px;gap:8px;align-items:center}@media(max-width:700px){article{grid-template-columns:1fr}}</style>
+<main><h1>自助产品订单核验</h1><section class="panel">
+<label>管理员口令 <input id="token" type="password" autocomplete="current-password"></label>
+<button id="loadBtn" type="button">加载订单</button>
+<p class="warn">必须先在支付宝/微信收款账户核实真实到账。不要依据用户口头说明或付款截图确认。核验金额必须与订单金额一致。</p>
+<div id="msg" role="status">请输入管理员口令后点击“加载订单”。</div>
+</section><div id="items"></div></main>
 <script>
-function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
-async function loadProductOrders(){const btn=document.getElementById("loadBtn"),token=document.getElementById("token").value,msg=document.getElementById("msg");msg.textContent="正在连接订单接口…";if(btn)btn.disabled=true;try{const r=await fetch("/api/admin/product-orders/pending",{headers:{"X-Admin-Token":token},cache:"no-store"}),d=await r.json();if(!r.ok)throw new Error(d.detail||"读取失败");document.getElementById("items").innerHTML=(d.orders||[]).map(o=>'<article><div><b>'+esc(o.order_no)+'</b><br>'+esc(o.product_name)+' · ¥'+Number(o.amount).toFixed(2)+'<br>'+esc(o.title)+'<br><b>状态：'+esc(({unpaid:"待付款/待核验",paid:"已核验付款",used:"已使用"}[o.status]||o.status))+'</b><br><small>'+esc(o.created_at)+'</small></div>'+(o.status==="unpaid"?'<div><input id="amt-'+esc(o.order_no)+'" type="number" min="0.01" step="0.01" value="'+Number(o.amount).toFixed(2)+'"><select id="method-'+esc(o.order_no)+'"><option value="wechat">微信</option><option value="alipay">支付宝</option><option value="other">其他</option></select><button onclick="confirmPaid(\''+esc(o.order_no)+'\')">核实到账</button></div>':'<div class="checkout-muted">此订单无需再次核验</div>')+'</article>').join("")||'<section class="panel">暂无产品订单。</section>';msg.textContent="已加载 "+d.orders.length+" 笔产品订单（包含所有状态）。";}catch(e){msg.textContent="读取失败："+e.message;}finally{if(btn)btn.disabled=false;}}
-async function confirmPaid(no){const token=document.getElementById("token").value,amount=Number(document.getElementById("amt-"+no).value),method=document.getElementById("method-"+no).value;if(!confirm("是否已在收款账户核实订单 "+no+" 实际到账 ¥"+amount.toFixed(2)+"？"))return;try{const r=await fetch("/api/admin/product-orders/"+encodeURIComponent(no)+"/confirm",{method:"POST",headers:{"Content-Type":"application/json","X-Admin-Token":token},body:JSON.stringify({amount,method})}),d=await r.json();if(!r.ok)throw new Error(d.detail||"确认失败");document.getElementById("msg").textContent=d.message;loadProductOrders();}catch(e){document.getElementById("msg").textContent="确认失败："+e.message;}}
-</script></main>""")
+(function(){
+"use strict";
+const byId = id => document.getElementById(id);
+const button = byId("loadBtn");
+const message = byId("msg");
+const items = byId("items");
+const tokenInput = byId("token");
+function escapeText(value){
+  return String(value == null ? "" : value).replace(/[&<>"']/g, function(ch){
+    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch];
+  });
+}
+async function loadProductOrders(){
+  const token = tokenInput.value.trim();
+  if(!token){ message.textContent="请先输入管理员口令。"; tokenInput.focus(); return; }
+  button.disabled=true;
+  message.textContent="正在连接订单接口…";
+  items.textContent="";
+  try{
+    const response=await fetch("/api/admin/product-orders/pending",{
+      method:"GET",headers:{"X-Admin-Token":token},cache:"no-store"
+    });
+    const data=await response.json();
+    if(!response.ok) throw new Error(data.detail || ("HTTP "+response.status));
+    const orders=Array.isArray(data.orders)?data.orders:[];
+    items.innerHTML=orders.map(function(order){
+      const status=({unpaid:"待付款/待核验",paid:"已核验付款",used:"已使用"})[order.status] || order.status;
+      let controls="";
+      if(order.status==="unpaid"){
+        controls='<div><input class="amount" type="number" min="0.01" step="0.01" value="'+Number(order.amount).toFixed(2)+'" aria-label="到账金额">'+
+          '<select class="method" aria-label="付款方式"><option value="wechat">微信</option><option value="alipay">支付宝</option><option value="other">其他</option></select>'+
+          '<button type="button" data-confirm="'+escapeText(order.order_no)+'">核实到账</button></div>';
+      }else{
+        controls="<div>此订单无需再次核验</div>";
+      }
+      return '<article><div><b>'+escapeText(order.order_no)+'</b><br>'+
+        escapeText(order.product_name)+' · ¥'+Number(order.amount).toFixed(2)+'<br>'+
+        escapeText(order.title)+'<br><b>状态：'+escapeText(status)+'</b><br><small>'+
+        escapeText(order.created_at)+'</small></div>'+controls+'</article>';
+    }).join("") || '<section class="panel">暂无产品订单。</section>';
+    message.textContent="已加载 "+orders.length+" 笔产品订单（包含所有状态）。";
+  }catch(error){
+    message.textContent="读取失败："+(error && error.message ? error.message : String(error));
+  }finally{
+    button.disabled=false;
+  }
+}
+async function confirmPaid(orderNo, card){
+  const token=tokenInput.value.trim();
+  const amount=Number(card.querySelector(".amount").value);
+  const method=card.querySelector(".method").value;
+  if(!Number.isFinite(amount) || amount<=0){message.textContent="请输入有效到账金额。";return;}
+  if(!window.confirm("是否已在收款账户核实订单 "+orderNo+" 实际到账 ¥"+amount.toFixed(2)+"？"))return;
+  const confirmButton=card.querySelector("[data-confirm]");
+  confirmButton.disabled=true;
+  message.textContent="正在提交核验…";
+  try{
+    const response=await fetch("/api/admin/product-orders/"+encodeURIComponent(orderNo)+"/confirm",{
+      method:"POST",
+      headers:{"Content-Type":"application/json","X-Admin-Token":token},
+      body:JSON.stringify({amount:amount,method:method})
+    });
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.detail || ("HTTP "+response.status));
+    message.textContent=data.message || "核验完成。";
+    await loadProductOrders();
+  }catch(error){
+    message.textContent="核验失败："+(error && error.message ? error.message : String(error));
+    confirmButton.disabled=false;
+  }
+}
+button.addEventListener("click",loadProductOrders);
+items.addEventListener("click",function(event){
+  const target=event.target.closest("[data-confirm]");
+  if(!target)return;
+  const card=target.closest("article");
+  if(card)confirmPaid(target.getAttribute("data-confirm"),card);
+});
+})();
+</script></body></html>""")
