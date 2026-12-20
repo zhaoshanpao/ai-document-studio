@@ -1380,6 +1380,7 @@ document.getElementById("pptForm").addEventListener("submit",async function(e){
         const cached=window.lastPptPreview;
         if(cached && cached.title===form.elements.title.value.trim() && cached.content===form.elements.content.value.trim() && cached.style===form.elements.style.value){
             payload.append("slides_json",JSON.stringify(cached.slides));
+            payload.append("design_id",cached.design_id);
         }
         const response=await fetch("/generate-pptx",{method:"POST",headers:{"X-Product-Token":productToken},body:payload});
         if(!response.ok){let d={};try{d=await response.json()}catch(_){}throw new Error(d.detail||"PPT生成失败");}
