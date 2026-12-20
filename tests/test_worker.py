@@ -5,20 +5,26 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 _test_dir = tempfile.TemporaryDirectory()
-os.environ["ORDERS_DB_PATH"] = str(Path(_test_dir.name) / "worker-test.sqlite3")
 os.environ["ADMIN_TOKEN"] = "worker-test-admin"
 
-from orders import DB_PATH, connect_db
 import orders
-orders.DB_PATH = os.environ["ORDERS_DB_PATH"]
+_original_db_path = orders.DB_PATH
+_worker_db_path = str(Path(_test_dir.name) / "worker-test.sqlite3")
 
+from orders import connect_db
 from db_admin import apply_schema_migrations
 from task_queue import enqueue_task
 from worker import run_once, handle_marketing_draft, handle_market_research
 
 
 def setup_module():
+    orders.DB_PATH = _worker_db_path
     apply_schema_migrations()
+
+
+def teardown_module():
+    orders.DB_PATH = _original_db_path
+    _test_dir.cleanup()
 
 
 def setup_function():
