@@ -4,6 +4,7 @@ No personal QR-code notifications are read. Only an administrator who has
 independently verified the actual incoming payment can mark an order paid.
 """
 import hashlib
+import os
 import secrets
 from datetime import datetime, timezone
 from typing import Literal
@@ -66,6 +67,40 @@ def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def require_paid_product(product: str, token: str):
+    """Validate a paid, unused product order before a billable operation."""
+    if not token:
+        raise HTTPException(status_code=402, detail="请先创建产品订单并完成付款核验")
+    digest = token_hash(token)
+    with connect_db() as conn:
+        row = conn.execute(
+            """SELECT order_no, product, amount, status
+               FROM product_payment_orders
+               WHERE customer_token_hash=? AND product=?""",
+            (digest, product),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=403, detail="产品订单凭证无效")
+    if row["status"] == "used":
+        raise HTTPException(status_code=409, detail="该订单已使用，请创建新订单")
+    if row["status"] != "paid":
+        raise HTTPException(status_code=402, detail="订单尚未核验到账，请付款后查询状态")
+    return dict(row)
+
+
+def mark_product_order_used(product: str, token: str):
+    """Consume a paid order only after the protected operation succeeds."""
+    if not token:
+        return
+    with connect_db() as conn:
+        conn.execute(
+            """UPDATE product_payment_orders SET status='used', updated_at=?
+               WHERE customer_token_hash=? AND product=? AND status='paid'""",
+            (datetime.now(timezone.utc).isoformat(timespec="seconds"), token_hash(token), product),
+        )
+        conn.commit()
+
+
 def require_customer_order(order_no: str, token: str):
     if not token:
         raise HTTPException(status_code=401, detail="缺少订单查询凭证")
@@ -105,7 +140,12 @@ async def create_product_order(body: CreateProductOrder):
         "product_name": product_name,
         "amount": amount,
         "status": "unpaid",
-        "message": "订单已创建。请按网站公布的收款方式付款，并保留订单号；到账由管理员人工核验。",
+        "payment_instructions": os.getenv(
+            "PRODUCT_PAYMENT_INSTRUCTIONS",
+            "网站暂未配置收款说明，请联系管理员获取官方付款方式。请勿向陌生个人账户转账。",
+        ),
+        "payment_qr_url": os.getenv("PRODUCT_PAYMENT_QR_URL", "").strip(),
+        "message": "订单已创建。请按页面展示的收款方式付款，并保留订单号；到账由管理员人工核验。",
     }
 
 
