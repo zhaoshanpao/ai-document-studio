@@ -1484,7 +1484,7 @@ async def generate_pptx(
         style = "科技风"
 
     # 1. 优先使用用户刚刚确认过的预览页面，确保预览与下载一致
-    if slides_json:
+    if isinstance(slides_json, str) and slides_json.strip():
         try:
             raw_slides = json.loads(slides_json)
             if not isinstance(raw_slides, list) or not raw_slides or len(raw_slides) > 15:
