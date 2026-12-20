@@ -168,7 +168,7 @@ V0.6 订单中心和 V0.7 客户查询/交付功能正在独立开发分支中�
 
 - 新增订单付款状态与人工核验记录。只有管理员在支付宝/微信收款账户中独立确认实际到账后，才能调用确认接口；客户截图不会被当作付款凭证。
 - 新增 `POST /api/admin/orders/{order_no}/confirm-payment`，使用 `X-Admin-Token` 鉴权，记录金额/渠道并按订单号幂等地创建 `generate_paid_order` 任务。
-- 新增 `GET /api/admin/payments/pending` 查询未核验订单；客户订单查询页显示付款状态。
+- 新增管理员页面 `/payments/admin` 和 `GET /api/admin/payments/pending`，用于查看未核验订单并记录人工核验；客户订单查询页显示付款状态。
 - Worker 拒绝未核验或已取消订单，并复用现有Word/PPT生成与文件质检路径。Worker 可用 `python worker.py --once` 单次处理，或 `python worker.py --poll --interval 10` 持续轮询。
 - **重要限制：** Worker 尚未部署。Render 独立服务不能共享当前SQLite文件；当前免费实例文件系统也不持久。要实现可靠的云端自动执行，必须先迁移到所有服务共用的持久化数据库（例如受控的PostgreSQL）并核对费用，再部署Worker。当前PR不创建数据库、不升级付费资源、不改正式站。
 - 本流程不嵌入个人静态收款码、不监听个人手机通知、不自动判定到账；个人静态码远程经营收款合规性仍需单独解决。
