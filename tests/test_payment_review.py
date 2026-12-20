@@ -8,10 +8,10 @@ _test_dir = tempfile.TemporaryDirectory()
 os.environ['ORDERS_DB_PATH'] = str(Path(_test_dir.name) / 'payment-review.sqlite3')
 os.environ['ADMIN_TOKEN'] = 'payment-test-admin'
 
+import pytest
+import orders
 from fastapi.testclient import TestClient
 from main import app
-import orders
-orders.ADMIN_TOKEN = 'payment-test-admin'
 from orders import connect_db
 
 client = TestClient(app)
@@ -58,3 +58,8 @@ def test_cancelled_order_cannot_be_marked_paid():
         conn.commit()
     response = client.post('/api/admin/orders/ADS-PAY-CANCEL/confirm-payment', json={'amount': 10, 'method': 'alipay'}, headers={'X-Admin-Token': 'payment-test-admin'})
     assert response.status_code == 409
+
+
+@pytest.fixture(autouse=True)
+def isolate_payment_admin_token(monkeypatch):
+    monkeypatch.setattr(orders, 'ADMIN_TOKEN', 'payment-test-admin')
