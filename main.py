@@ -20,11 +20,13 @@ from payment_review import router as payment_review_router
 from product_payments import router as product_payments_router, require_paid_product, mark_product_order_used, record_product_generation
 from security import PublicRateLimitMiddleware
 from customer_page import router as customer_page_router
+from history_page import router as history_page_router
 
 
 app = FastAPI(title="AI文档工作室", version="0.9.3")
 app.include_router(orders_router)
 app.include_router(customer_page_router)
+app.include_router(history_page_router)
 app.include_router(db_admin_router)
 app.include_router(task_admin_router)
 app.include_router(payment_review_router)
