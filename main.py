@@ -670,6 +670,12 @@ button:disabled {
  .ppt-slide.biz:after{width:18%;height:100%;border-radius:0;right:0;top:0;background:linear-gradient(180deg,#19539118,#19539105)}
  .ppt-slide.academic:after{width:28%;height:3px;border-radius:0;right:6%;top:15%;background:#26745f33}
  .ppt-slide.simple:after{display:none}
+ .ppt-slide.variant-1{background-image:linear-gradient(90deg,transparent 0 72%,#ffffff18 72% 100%)}
+ .ppt-slide.variant-2{background-image:radial-gradient(circle at 85% 20%,#ffffff22 0 12%,transparent 13%),linear-gradient(135deg,transparent,#ffffff12)}
+ .ppt-slide.variant-3{background-image:linear-gradient(135deg,#ffffff12 25%,transparent 25% 50%,#ffffff0b 50% 75%,transparent 75%)}
+ .ppt-slide.biz.variant-1{background-image:linear-gradient(90deg,#19539114 0 24%,transparent 24%)}
+ .ppt-slide.academic.variant-2{background-image:repeating-linear-gradient(0deg,transparent 0 24px,#26745f0b 25px 26px)}
+ .ppt-slide.simple.variant-3{background-image:linear-gradient(90deg,#4653660b 1px,transparent 1px);background-size:28px 100%}
 .ppt-slide.biz{background:linear-gradient(135deg,#f8fbff 0%,#e9f1fb 58%,#dce8f6 100%)}
 .ppt-slide.academic{background:linear-gradient(135deg,#fbfcf8 0%,#edf4eb 58%,#e1ece3 100%)}
 .ppt-slide.simple{background:linear-gradient(135deg,#fff 0%,#f2f4f7 100%)}
@@ -1326,12 +1332,12 @@ document.getElementById("wordDownloadForm").addEventListener("submit", async fun
     } catch(err){status.textContent="下载失败："+err.message;}
     finally{button.disabled=false;}
 });
-function pptSlideHtml(slide,index,style,total) {
+function pptSlideHtml(slide,index,style,total,variant) {
     const themeClass=style==="商务风"?"biz":style==="学术风"?"academic":style==="简约风"?"simple":"";
     const typeClass="type-"+String(slide.type||"content").replace(/[^a-z-]/g,"");
     const points=(slide.points||[]).map(p=>"<li>"+escapeHTML(String(p))+"</li>").join("");
     const cover=index===0||slide.type==="cover";
-    return '<article class="ppt-slide '+themeClass+' '+typeClass+(cover?' cover':'')+'"><div class="slide-kicker">'+(cover?'PRESENTATION':'AI DOCUMENT STUDIO')+'</div><h3>'+escapeHTML(slide.title||"")+'</h3>'+(slide.subtitle?'<p>'+escapeHTML(slide.subtitle)+'</p>':'')+(points?'<ul>'+points+'</ul>':'')+'<span class="slide-number">'+(index+1)+' / '+total+'</span></article>';
+    return '<article class="ppt-slide '+themeClass+' variant-'+variant+' '+typeClass+(cover?' cover':'')+'"><div class="slide-kicker">'+(cover?'PRESENTATION':'AI DOCUMENT STUDIO')+'</div><h3>'+escapeHTML(slide.title||"")+'</h3>'+(slide.subtitle?'<p>'+escapeHTML(slide.subtitle)+'</p>':'')+(points?'<ul>'+points+'</ul>':'')+'<span class="slide-number">'+(index+1)+' / '+total+'</span></article>';
 }
 async function previewPPT() {
     const form=document.getElementById("pptForm"), button=form.querySelector('button[onclick="previewPPT()"]'), area=document.getElementById("pptPreviewArea"), meta=document.getElementById("pptPreviewMeta");
@@ -1351,7 +1357,7 @@ async function previewPPT() {
         const response=await fetch("/api/preview-pptx",{method:"POST",headers:{"X-Product-Token":productToken},body:previewPayload});
         const data=await response.json();
         if(!response.ok||!data.success) throw new Error(data.detail||"预览生成失败");
-        document.getElementById("pptSlideGrid").innerHTML=data.slides.map((s,i)=>pptSlideHtml(s,i,data.style,data.slides.length)).join("");
+        document.getElementById("pptSlideGrid").innerHTML=data.slides.map((s,i)=>pptSlideHtml(s,i,data.style,data.slides.length,data.design_id)).join("");
         localStorage.setItem("ads_ppt_last_variant_"+form.elements.style.value,data.design_id);
         window.lastPptPreview={title:form.elements.title.value.trim(),content:form.elements.content.value.trim(),style:form.elements.style.value,design_id:data.design_id,design_name:data.design_name,slides:data.slides};
         meta.textContent=data.slides.length+" 页 · "+data.style+" / "+data.design_name+" · 下载将沿用本次预览";
