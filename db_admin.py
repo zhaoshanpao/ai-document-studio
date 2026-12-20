@@ -1,8 +1,4 @@
-"""SQLite schema versioning and safe administrator diagnostics.
-
-This module deliberately keeps the current SQLite backend. It does not claim
-PostgreSQL compatibility or make ephemeral filesystems durable.
-"""
+"""SQLite schema versioning and safe administrator diagnostics."""
 import os
 import sqlite3
 from datetime import datetime, timezone
@@ -13,11 +9,11 @@ from fastapi import APIRouter, Header, HTTPException
 from orders import DB_PATH, connect_db, require_admin
 
 router = APIRouter()
-CURRENT_SCHEMA_VERSION = 2
+CURRENT_SCHEMA_VERSION = 3
 
 
 def apply_schema_migrations():
-    """Record the current legacy schema as baseline v1, idempotently."""
+    """Apply additive, idempotent schema migrations."""
     with connect_db() as conn:
         version = int(conn.execute("PRAGMA user_version").fetchone()[0])
         if version > CURRENT_SCHEMA_VERSION:
@@ -69,6 +65,26 @@ def apply_schema_migrations():
                  datetime.now(timezone.utc).isoformat(timespec="seconds")),
             )
             conn.execute("PRAGMA user_version = 2")
+            version = 2
+        if version < 3:
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(orders)")}
+            additions = {
+                "payment_status": "TEXT NOT NULL DEFAULT 'unpaid'",
+                "payment_amount": "REAL",
+                "payment_method": "TEXT",
+                "payment_reference": "TEXT",
+                "payment_confirmed_at": "TEXT",
+            }
+            for name, definition in additions.items():
+                if name not in columns:
+                    conn.execute(f"ALTER TABLE orders ADD COLUMN {name} {definition}")
+            conn.execute(
+                "INSERT OR IGNORE INTO schema_migrations "
+                "(version, description, applied_at) VALUES (?, ?, ?)",
+                (3, "Add manually verified payment records for order fulfillment",
+                 datetime.now(timezone.utc).isoformat(timespec="seconds")),
+            )
+            conn.execute("PRAGMA user_version = 3")
         conn.commit()
 
 
@@ -86,7 +102,7 @@ def _table_count(conn, table):
 
 @router.get("/api/admin/db-health")
 async def admin_database_health(x_admin_token: str = Header(default="")):
-    """Return non-secret SQLite health metadata to an authenticated admin."""
+    """Return non-secret SQLite health metadata to an authenticated administrator."""
     require_admin(x_admin_token)
     try:
         path = Path(DB_PATH)
