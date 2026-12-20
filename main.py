@@ -1909,24 +1909,154 @@ async def generate_pptx(
         add_text(slide, f"{index:02d}  /  {total:02d}", 11.55, 7.04, 1.0, 0.25, 9, theme["muted"], align=PP_ALIGN.RIGHT)
 
     def add_visual_background(slide, index):
-        # 每次生成选择不同的背景构图，不只是更换主题色。
-        tint_a = tuple(max(0, min(255, int(c * 0.62 + 255 * 0.38))) for c in theme["accent"])
-        tint_b = tuple(max(0, min(255, int(c * 0.78 + theme["bg"][i] * 0.22))) for i, c in enumerate(theme["accent"]))
-        def set_alpha(shape, alpha):
+        """按风格绘制真正不同的背景构图；variant改变结构，不只是颜色。"""
+        def translucent(shape, alpha):
             solid = shape.fill._xPr.solidFill
             if solid is not None and len(solid):
                 alpha_node = OxmlElement("a:alpha")
                 alpha_node.set("val", str(alpha))
                 solid[0].append(alpha_node)
-        patterns = [
-            [(MSO_SHAPE.OVAL,10.75,-1.15,3.55,3.55,tint_a,14500),(MSO_SHAPE.OVAL,11.65,0.25,1.55,1.55,tint_b,21000),(MSO_SHAPE.OVAL,-1.05,6.05,2.65,2.65,tint_b,13000),(MSO_SHAPE.RECTANGLE,9.55,6.92,3.5,0.08,theme["accent"],24000)],
-            [(MSO_SHAPE.OVAL,10.8,4.95,3.2,3.2,tint_a,13500),(MSO_SHAPE.OVAL,11.75,5.65,1.65,1.65,tint_b,22000),(MSO_SHAPE.RECTANGLE,0,6.88,4.1,0.10,theme["accent"],18000),(MSO_SHAPE.RECTANGLE,12.72,0,0.10,2.5,tint_b,18000)],
-            [(MSO_SHAPE.OVAL,-1.25,-1.15,3.25,3.25,tint_a,12500),(MSO_SHAPE.OVAL,-0.55,-0.48,1.85,1.85,tint_b,19000),(MSO_SHAPE.OVAL,11,5.45,3,3,tint_a,14000),(MSO_SHAPE.RECTANGLE,9.65,0,3.68,0.07,theme["accent"],22000)]
-        ]
-        pattern_index = (index + design_variant) % len(patterns)
-        for shape_type,x,y,w,h,color,alpha in patterns[pattern_index]:
-            shape=add_shape(slide,shape_type,x,y,w,h,color)
-            set_alpha(shape,alpha)
+
+        variant = (design_variant + index) % 4
+        bg = theme["bg"]
+        accent = theme["accent"]
+        muted = theme["muted"]
+        pale = tuple(int(c * 0.16 + 255 * 0.84) for c in accent)
+        mid = tuple(int(c * 0.42 + bg[i] * 0.58) for i, c in enumerate(accent))
+
+        if style == "科技风":
+            # 深色技术界面：网格、扫描线、芯片节点和同心环
+            grid_color = (25, 48, 72)
+            for x in range(0, 14):
+                line = add_shape(slide, MSO_SHAPE.RECTANGLE, x * 1.02, 0, 0.012, 7.5, grid_color)
+                translucent(line, 42000)
+            for y in range(0, 9):
+                line = add_shape(slide, MSO_SHAPE.RECTANGLE, 0, y * 0.94, 13.333, 0.012, grid_color)
+                translucent(line, 42000)
+            if variant == 0:
+                for size, alpha in [(4.5, 9000), (3.4, 15000), (2.3, 23000)]:
+                    ring = add_shape(slide, MSO_SHAPE.OVAL, 9.25 + (4.5-size)/2, 1.0 + (4.5-size)/2, size, size, accent)
+                    ring.fill.background()
+                    ring.line.color.rgb = PPTRGBColor(*accent)
+                    ring.line.width = PPTPt(1.4)
+                for x, y, w in [(0.8, 5.9, 3.0), (1.5, 6.35, 4.4), (8.8, 0.65, 3.6)]:
+                    seg = add_shape(slide, MSO_SHAPE.RECTANGLE, x, y, w, 0.025, accent)
+                    translucent(seg, 42000)
+            elif variant == 1:
+                for x in [1.0, 2.2, 3.4, 10.2, 11.4, 12.4]:
+                    node = add_shape(slide, MSO_SHAPE.OVAL, x, 0.9 + (int(x*10)%4)*1.1, 0.14, 0.14, accent)
+                    translucent(node, 30000)
+                    trace = add_shape(slide, MSO_SHAPE.RECTANGLE, x+0.06, 1.04, 0.025, 4.9, accent)
+                    translucent(trace, 48000)
+                panel = add_shape(slide, MSO_SHAPE.RECTANGLE, 9.25, 0.5, 3.45, 6.4, (15, 34, 57))
+                translucent(panel, 28000)
+            elif variant == 2:
+                for j in range(8):
+                    bar = add_shape(slide, MSO_SHAPE.RECTANGLE, 8.7+j*0.48, 0.5, 0.12, 5.9, accent)
+                    translucent(bar, 14000 + (j%3)*5000)
+                for x, y in [(1.0,1.0),(2.0,1.8),(3.0,2.6),(4.0,3.4)]:
+                    dot = add_shape(slide, MSO_SHAPE.OVAL, x, y, 0.22, 0.22, accent)
+                    translucent(dot, 18000)
+            else:
+                for size in [5.2, 4.2, 3.2, 2.2]:
+                    ring = add_shape(slide, MSO_SHAPE.OVAL, 9.2+(5.2-size)/2, 1.0+(5.2-size)/2, size, size, accent)
+                    ring.fill.background()
+                    ring.line.color.rgb = PPTRGBColor(*accent)
+                    ring.line.width = PPTPt(1.1)
+                for j in range(6):
+                    block = add_shape(slide, MSO_SHAPE.RECTANGLE, 0.8+j*0.65, 6.35, 0.38, 0.10, accent)
+                    translucent(block, 18000 + j*3500)
+
+        elif style == "商务风":
+            # 咨询报告/商业杂志：大版面色块、侧栏、底部信息带和切角构图
+            if variant == 0:
+                slab = add_shape(slide, MSO_SHAPE.RECTANGLE, 9.65, 0, 3.683, 7.5, pale)
+                translucent(slab, 52000)
+                band = add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 6.72, 13.333, 0.78, accent)
+                translucent(band, 17000)
+                block = add_shape(slide, MSO_SHAPE.RECTANGLE, 10.25, 0.65, 2.25, 1.15, accent)
+                translucent(block, 18000)
+            elif variant == 1:
+                slab = add_shape(slide, MSO_SHAPE.PARALLELOGRAM, 8.65, -0.35, 4.9, 8.2, pale)
+                translucent(slab, 36000)
+                for j in range(4):
+                    rule = add_shape(slide, MSO_SHAPE.RECTANGLE, 0.8, 5.65+j*0.25, 7.3-j*0.8, 0.035, accent)
+                    translucent(rule, 22000)
+                block = add_shape(slide, MSO_SHAPE.RECTANGLE, 11.45, 0.75, 0.85, 0.85, accent)
+                translucent(block, 15000)
+            elif variant == 2:
+                top = add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 13.333, 1.05, accent)
+                translucent(top, 13000)
+                side = add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 1.05, 0.42, 6.45, accent)
+                translucent(side, 22000)
+                panel = add_shape(slide, MSO_SHAPE.RECTANGLE, 9.4, 4.5, 3.933, 3.0, pale)
+                translucent(panel, 43000)
+            else:
+                left = add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 0, 2.4, 7.5, accent)
+                translucent(left, 10000)
+                large = add_shape(slide, MSO_SHAPE.OVAL, 9.3, 4.5, 4.8, 4.8, pale)
+                translucent(large, 35000)
+                rule = add_shape(slide, MSO_SHAPE.RECTANGLE, 3.0, 6.7, 8.8, 0.045, accent)
+                translucent(rule, 18000)
+
+        elif style == "学术风":
+            # 学术期刊/论文版式：页边线、基线网格、图表框和章节标记
+            margin = add_shape(slide, MSO_SHAPE.RECTANGLE, 0.58, 0, 0.025, 7.5, accent)
+            translucent(margin, 32000)
+            if variant == 0:
+                for y in [0.72, 1.18, 6.65, 6.92]:
+                    rule = add_shape(slide, MSO_SHAPE.RECTANGLE, 0.82, y, 11.7, 0.018, muted)
+                    translucent(rule, 26000)
+                for x in [10.6, 11.15, 11.7, 12.25]:
+                    tick = add_shape(slide, MSO_SHAPE.RECTANGLE, x, 0.72, 0.018, 0.42, accent)
+                    translucent(tick, 22000)
+            elif variant == 1:
+                panel = add_shape(slide, MSO_SHAPE.RECTANGLE, 9.25, 0.65, 3.2, 5.95, pale)
+                translucent(panel, 33000)
+                for j in range(7):
+                    rule = add_shape(slide, MSO_SHAPE.RECTANGLE, 9.6, 1.2+j*0.65, 2.5, 0.018, muted)
+                    translucent(rule, 26000)
+                for j in range(5):
+                    bar = add_shape(slide, MSO_SHAPE.RECTANGLE, 10.0+j*0.42, 5.55-(j%3)*0.35, 0.18, 0.55+(j%3)*0.35, accent)
+                    translucent(bar, 22000)
+            elif variant == 2:
+                for x in range(1, 13):
+                    for y in range(1, 7):
+                        dot = add_shape(slide, MSO_SHAPE.OVAL, x*0.92, y*0.92, 0.035, 0.035, muted)
+                        translucent(dot, 20000)
+                corner = add_shape(slide, MSO_SHAPE.RECTANGLE, 10.2, 0.75, 2.2, 0.025, accent)
+                translucent(corner, 26000)
+            else:
+                top = add_shape(slide, MSO_SHAPE.RECTANGLE, 0.82, 0.72, 11.7, 0.10, accent)
+                translucent(top, 18000)
+                side = add_shape(slide, MSO_SHAPE.RECTANGLE, 11.95, 0.82, 0.025, 5.7, accent)
+                translucent(side, 26000)
+                for j in range(3):
+                    rule = add_shape(slide, MSO_SHAPE.RECTANGLE, 0.82, 6.25+j*0.16, 7.8+j*0.9, 0.018, muted)
+                    translucent(rule, 25000)
+
+        else:
+            # 瑞士极简：大留白、非对称单色几何体，不使用卡片式背景装饰
+            if variant == 0:
+                block = add_shape(slide, MSO_SHAPE.RECTANGLE, 10.75, 0, 2.583, 7.5, pale)
+                translucent(block, 35000)
+                accent_line = add_shape(slide, MSO_SHAPE.RECTANGLE, 0.92, 6.82, 8.6, 0.035, accent)
+                translucent(accent_line, 26000)
+            elif variant == 1:
+                circle = add_shape(slide, MSO_SHAPE.OVAL, 9.1, -1.55, 5.7, 5.7, pale)
+                translucent(circle, 32000)
+                small = add_shape(slide, MSO_SHAPE.OVAL, 11.0, 4.95, 1.25, 1.25, accent)
+                translucent(small, 18000)
+            elif variant == 2:
+                slab = add_shape(slide, MSO_SHAPE.RECTANGLE, 0, 5.9, 13.333, 1.6, pale)
+                translucent(slab, 28000)
+                vertical = add_shape(slide, MSO_SHAPE.RECTANGLE, 11.9, 0.7, 0.055, 4.7, accent)
+                translucent(vertical, 20000)
+            else:
+                circle = add_shape(slide, MSO_SHAPE.OVAL, -2.1, 4.5, 5.0, 5.0, pale)
+                translucent(circle, 32000)
+                block = add_shape(slide, MSO_SHAPE.RECTANGLE, 10.0, 0, 3.333, 0.22, accent)
+                translucent(block, 18000)
 
 
     # 4. 逐页生成：根据内容类型切换版式，而不是重复同一种项目符号页
