@@ -34,7 +34,7 @@ async function lookup(){
   const headers={'X-Customer-Token':token};
   const r=await fetch('/api/orders/'+encodeURIComponent(no),{headers,cache:'no-store'});
   const d=await r.json();if(!r.ok)throw new Error(d.detail||'查询失败');
-  result.textContent='订单编号：'+d.order_no+'\n服务类型：'+d.service_type+'\n主题：'+d.title+'\n当前状态：'+d.status+'\n创建时间：'+d.created_at+'\n更新时间：'+d.updated_at;
+  result.textContent='订单编号：'+d.order_no+'\n服务类型：'+d.service_type+'\n主题：'+d.title+'\n当前状态：'+d.status+'\n付款状态：'+(d.payment_status||'待核验')+'\n创建时间：'+d.created_at+'\n更新时间：'+d.updated_at;
   if(d.delivery_available){
    const download=document.createElement('button');download.textContent='下载交付文件';
    download.onclick=async()=>{
