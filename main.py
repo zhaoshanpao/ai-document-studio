@@ -585,7 +585,12 @@ button:disabled {
 .ppt-slide .slide-number{position:absolute;right:12px;bottom:8px;font-size:10px;opacity:.6}
 .ppt-slide.cover{text-align:left}.ppt-slide.cover h3{font-size:clamp(17px,2.7vw,30px);max-width:90%}
 .download-link{display:inline-block;margin-top:10px;padding:10px 16px;border-radius:8px;background:#e8f1ff;color:#1d4ed8;text-decoration:none;font-weight:700}
-@media(max-width:650px){.ppt-slide-grid{grid-template-columns:1fr}.word-paper{padding:28px 22px}.word-paper .doc-title{font-size:21px}}
+.checkout-panel{margin-top:16px;padding:18px;border:1px solid #bfdbfe;border-radius:12px;background:#eff6ff;color:#1e293b}
+.checkout-panel[hidden]{display:none}.checkout-panel .checkout-row{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap}
+.checkout-panel img{width:190px;max-width:45vw;border-radius:10px;background:white;padding:8px}
+.checkout-panel code{font-size:13px;overflow-wrap:anywhere}.checkout-panel .checkout-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.checkout-panel button{margin:0}.checkout-muted{color:#475569;font-size:13px;white-space:pre-wrap}
+@media(max-width:650px){.ppt-slide-grid{grid-template-columns:1fr}.word-paper{padding:28px 22px}.word-paper .doc-title{font-size:21px}.checkout-panel img{width:150px}}
 
 </style>
 </head>
@@ -603,7 +608,24 @@ button:disabled {
         <article><b>Word专业文档</b><strong>¥2.90</strong><small>排版优化 · DOCX下载</small></article>
         <article><b>PPT演示制作</b><strong>¥9.90</strong><small>结构策划 · 视觉排版</small></article>
         <article class="member"><b>月度会员</b><strong>¥18.90</strong><small>月度权益包，具体额度以会员页说明为准</small></article></div>
-        <p class="pricing-note">当前收款需人工核验到账；价格展示不代表已开通自动扣款或自动续费。</p></section>
+        <p class="pricing-note">下单后按页面付款指引转账；目前由管理员人工核验到账，核验通过后才开放对应生成/下载。</p></section>
+        <section id="productCheckout" class="checkout-panel" hidden aria-live="polite">
+            <h3>产品订单与付款</h3>
+            <div class="checkout-row">
+                <div style="flex:1;min-width:220px">
+                    <p>订单编号：<code id="checkoutOrderNo"></code></p>
+                    <p id="checkoutProductInfo"></p>
+                    <p id="checkoutPaymentInstructions" class="checkout-muted"></p>
+                    <p id="checkoutStatus" class="checkout-muted">等待付款并核验。</p>
+                </div>
+                <img id="checkoutQr" alt="收款二维码" hidden>
+            </div>
+            <div class="checkout-actions">
+                <button type="button" onclick="refreshProductOrder()">我已付款，查询到账状态</button>
+                <button type="button" class="secondary" onclick="document.getElementById('productCheckout').hidden=true">收起</button>
+            </div>
+            <p class="checkout-muted">请核对收款主体与金额。个人收款码不支持网站自动识别到账；页面状态只有管理员核实真实到账后才会变为已付款。</p>
+        </section>
     </div>
 
     <div class="card">
@@ -923,6 +945,70 @@ function applyTemplate() {
     requirements.value = templates[template];
 
 }
+const PRODUCT_ORDER_STORAGE_KEY = "ads_product_orders_v1";
+function readProductOrders() {
+    try { return JSON.parse(sessionStorage.getItem(PRODUCT_ORDER_STORAGE_KEY) || "{}"); }
+    catch (_) { return {}; }
+}
+function saveProductOrders(orders) {
+    sessionStorage.setItem(PRODUCT_ORDER_STORAGE_KEY, JSON.stringify(orders));
+}
+function renderProductCheckout(order) {
+    const panel=document.getElementById("productCheckout");
+    if(!order){panel.hidden=true;return;}
+    panel.hidden=false;
+    document.getElementById("checkoutOrderNo").textContent=order.order_no||"";
+    document.getElementById("checkoutProductInfo").textContent=(order.product_name||"产品")+" · ¥"+Number(order.amount||0).toFixed(2)+" · "+(order.title||"");
+    document.getElementById("checkoutPaymentInstructions").textContent=order.payment_instructions||"请按网站公布的收款方式付款。";
+    const qr=document.getElementById("checkoutQr");
+    if(order.payment_qr_url){qr.src=order.payment_qr_url;qr.hidden=false;}else{qr.removeAttribute("src");qr.hidden=true;}
+    document.getElementById("checkoutStatus").textContent=order.status==="paid"?"已确认到账，可以返回对应功能再次点击生成/下载。":order.status==="used"?"该订单已使用。":"订单待付款或待人工核验。完成付款后点击“查询到账状态”。";
+    panel.scrollIntoView({behavior:"smooth",block:"center"});
+}
+async function createProductOrder(product,title) {
+    const response=await fetch("/api/product-orders",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({product,title:(title||"未命名").slice(0,200)})});
+    const data=await response.json();
+    if(!response.ok||!data.success)throw new Error(data.detail||"创建产品订单失败");
+    const order={...data,product,title:(title||"").slice(0,200)};
+    const all=readProductOrders();all[product]=order;saveProductOrders(all);
+    renderProductCheckout(order);
+    return order;
+}
+async function fetchProductOrderStatus(order) {
+    const response=await fetch("/api/product-orders/"+encodeURIComponent(order.order_no),{headers:{"X-Product-Token":order.customer_token},cache:"no-store"});
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.detail||"查询订单状态失败");
+    return data;
+}
+async function refreshProductOrder() {
+    const status=document.getElementById("checkoutStatus");
+    const all=readProductOrders();
+    const order=Object.values(all).find(x=>x&&x.order_no===document.getElementById("checkoutOrderNo").textContent);
+    if(!order){status.textContent="找不到本次会话的订单凭证，请重新创建订单。";return;}
+    status.textContent="正在查询核验状态…";
+    try{
+        const data=await fetchProductOrderStatus(order);
+        order.status=data.status;
+        all[order.product]=order;saveProductOrders(all);
+        renderProductCheckout(order);
+    }catch(error){status.textContent="查询失败："+error.message;}
+}
+async function ensureProductPaid(product,title) {
+    const all=readProductOrders();
+    let order=all[product];
+    if(order){
+        try{
+            const data=await fetchProductOrderStatus(order);
+            order.status=data.status;
+            all[product]=order;saveProductOrders(all);
+            if(data.status==="paid")return order.customer_token;
+            if(data.status==="used"){delete all[product];saveProductOrders(all);order=null;}
+            else{renderProductCheckout(order);return null;}
+        }catch(_){delete all[product];saveProductOrders(all);order=null;}
+    }
+    await createProductOrder(product,title);
+    return null;
+}
 async function optimizeAI(action) {
 
     const contentBox = document.querySelector(
@@ -946,6 +1032,10 @@ async function optimizeAI(action) {
         academic: "AI正在进行学术化改写……"
     };
 
+    let productToken;
+    try { productToken = await ensureProductPaid("article", "文章优化 - " + (document.querySelector('#wordForm [name="title"]').value || "未命名")); }
+    catch(error){status.textContent="订单创建失败："+error.message;return;}
+    if(!productToken){status.textContent="请先完成文章优化订单付款，核验通过后再次点击优化。";return;}
     status.textContent = actionNames[action] || "AI正在优化……";
 
     const buttons = document.querySelectorAll(
@@ -963,6 +1053,7 @@ async function optimizeAI(action) {
 
         const response = await fetch("/ai-optimize", {
             method: "POST",
+            headers: {"X-Product-Token": productToken},
             body: formData
         });
 
@@ -1005,6 +1096,11 @@ async function generateAI() {
         return;
     }
 
+    let productToken;
+    try { productToken = await ensureProductPaid("article", topic); }
+    catch(error){status.textContent="订单创建失败："+error.message;return;}
+    if(!productToken){status.textContent="文章订单已创建，请按付款指引付款并查询到账；核验通过后再次点击生成。";return;}
+
     button.disabled = true;
     status.textContent = "AI正在创作，请稍候……";
 
@@ -1020,6 +1116,7 @@ async function generateAI() {
 
         const response = await fetch("/ai-write", {
             method: "POST",
+            headers: {"X-Product-Token": productToken},
             body: formData
         });
 
@@ -1087,9 +1184,13 @@ document.getElementById("wordDownloadForm").addEventListener("submit", async fun
     e.preventDefault();
     const form=this, button=form.querySelector('button[type="submit"]'), status=document.getElementById("wordDownloadStatus");
     if (!form.reportValidity()) return;
+    let productToken;
+    try { productToken = await ensureProductPaid("word", form.elements.title.value.trim()); }
+    catch(error){status.textContent="订单创建失败："+error.message;return;}
+    if(!productToken){status.textContent="Word订单已创建，请付款并查询到账；核验通过后再次点击下载。";return;}
     button.disabled=true; status.textContent="正在生成DOCX文件…";
     try {
-        const response=await fetch("/generate-docx",{method:"POST",body:new FormData(form)});
+        const response=await fetch("/generate-docx",{method:"POST",headers:{"X-Product-Token":productToken},body:new FormData(form)});
         if(!response.ok){let d={};try{d=await response.json()}catch(_){} throw new Error(d.detail||"Word生成失败");}
         const blob=await response.blob();
         const filename=safeFileName(form.elements.title.value,".docx");
@@ -1109,9 +1210,13 @@ function pptSlideHtml(slide,index,style,total) {
 async function previewPPT() {
     const form=document.getElementById("pptForm"), button=form.querySelector('button[onclick="previewPPT()"]'), area=document.getElementById("pptPreviewArea"), meta=document.getElementById("pptPreviewMeta");
     if(!form.reportValidity()) return;
+    let productToken;
+    try { productToken = await ensureProductPaid("ppt", form.elements.title.value.trim()); }
+    catch(error){meta.textContent="订单创建失败："+error.message;return;}
+    if(!productToken){meta.textContent="PPT订单已创建，请付款并查询到账；核验通过后再次生成预览。";return;}
     button.disabled=true;meta.textContent="AI正在规划页面…";
     try{
-        const response=await fetch("/api/preview-pptx",{method:"POST",body:new FormData(form)});
+        const response=await fetch("/api/preview-pptx",{method:"POST",headers:{"X-Product-Token":productToken},body:new FormData(form)});
         const data=await response.json();
         if(!response.ok||!data.success) throw new Error(data.detail||"预览生成失败");
         document.getElementById("pptSlideGrid").innerHTML=data.slides.map((s,i)=>pptSlideHtml(s,i,data.style,data.slides.length)).join("");
@@ -1125,6 +1230,10 @@ document.getElementById("pptForm").addEventListener("submit",async function(e){
     e.preventDefault();
     const form=this,button=form.querySelector('button[type="submit"]'),status=document.getElementById("pptDownloadStatus");
     if(!form.reportValidity())return;
+    let productToken;
+    try { productToken = await ensureProductPaid("ppt", form.elements.title.value.trim()); }
+    catch(error){status.textContent="订单创建失败："+error.message;return;}
+    if(!productToken){status.textContent="PPT订单已创建，请付款并查询到账；核验通过后再次点击下载。";return;}
     button.disabled=true;status.textContent="正在生成PPT，请稍候…";
     try{
         const payload=new FormData(form);
@@ -1132,7 +1241,7 @@ document.getElementById("pptForm").addEventListener("submit",async function(e){
         if(cached && cached.title===form.elements.title.value.trim() && cached.content===form.elements.content.value.trim() && cached.style===form.elements.style.value){
             payload.append("slides_json",JSON.stringify(cached.slides));
         }
-        const response=await fetch("/generate-pptx",{method:"POST",body:payload});
+        const response=await fetch("/generate-pptx",{method:"POST",headers:{"X-Product-Token":productToken},body:payload});
         if(!response.ok){let d={};try{d=await response.json()}catch(_){}throw new Error(d.detail||"PPT生成失败");}
         const blob=await response.blob(),filename=safeFileName(form.elements.title.value,".pptx");
         saveBlob(blob,filename);
