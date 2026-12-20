@@ -1236,29 +1236,76 @@ async def generate_docx(
 
     doc = Document()
 
-    # 页面边距
+    # 专业版式：规范页边距、中文字体、标题层级与页眉页脚
     section = doc.sections[0]
-    section.top_margin = Inches(0.9)
-    section.bottom_margin = Inches(0.9)
-    section.left_margin = Inches(1.0)
-    section.right_margin = Inches(1.0)
+    section.top_margin = Inches(0.82)
+    section.bottom_margin = Inches(0.78)
+    section.left_margin = Inches(0.92)
+    section.right_margin = Inches(0.92)
 
-    # 正文默认字体
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
     normal = doc.styles["Normal"]
     normal.font.name = "宋体"
     normal.font.size = Pt(11)
+    normal.font.color.rgb = RGBColor(48, 56, 68)
+    normal.paragraph_format.line_spacing = 1.55
+    normal.paragraph_format.space_after = Pt(7)
+    for style_name, size, color in [("Heading 1", 17, (31, 78, 121)), ("Heading 2", 14, (39, 94, 145)), ("Heading 3", 12, (75, 91, 110))]:
+        st = doc.styles[style_name]
+        st.font.name = "微软雅黑"
+        st.font.size = Pt(size)
+        st.font.bold = True
+        st.font.color.rgb = RGBColor(*color)
+        st.paragraph_format.space_before = Pt(15 if style_name == "Heading 1" else 10)
+        st.paragraph_format.space_after = Pt(7)
+        st.paragraph_format.keep_with_next = True
 
-    # 标题
-    heading = doc.add_heading(title, level=0)
-    heading.alignment = 1
+    # 页眉品牌线与页脚页码
+    header = section.header.paragraphs[0]
+    header.text = "AI DOCUMENT STUDIO  |  智能文档生成"
+    header.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    for run in header.runs:
+        run.font.name = "微软雅黑"
+        run.font.size = Pt(8)
+        run.font.color.rgb = RGBColor(130, 140, 153)
+    footer = section.footer.paragraphs[0]
+    footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    footer.add_run("AI文档工作室  ·  ")
+    field = OxmlElement("w:fldSimple")
+    field.set(qn("w:instr"), "PAGE")
+    footer._p.append(field)
+    for run in footer.runs:
+        run.font.size = Pt(8)
+        run.font.color.rgb = RGBColor(130, 140, 153)
 
-    # 正文Markdown解析
+    # 独立封面标题，正文从新页开始
+    cover = doc.add_paragraph()
+    cover.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    cover.paragraph_format.space_before = Pt(72)
+    cover.paragraph_format.space_after = Pt(28)
+    run = cover.add_run(title)
+    run.bold = True
+    run.font.name = "微软雅黑"
+    run.font.size = Pt(25)
+    run.font.color.rgb = RGBColor(31, 78, 121)
+    divider = doc.add_paragraph()
+    divider.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    run = divider.add_run("━━━━━━━━━━━━━━━━━━━━━━━━")
+    run.font.color.rgb = RGBColor(46, 117, 182)
+    run.font.size = Pt(10)
+    doc.add_page_break()
+
     add_markdown_to_docx(doc, content)
 
-    # 统一设置中文字体
+    # 统一设置中文字体并避免标题与正文孤行
     for paragraph in doc.paragraphs:
         for run in paragraph.runs:
-            run.font.name = "宋体"
+            run.font.name = "宋体" if run.font.size is None or run.font.size.pt <= 11 else "微软雅黑"
+        if paragraph.style and paragraph.style.name.startswith("Heading"):
+            paragraph.paragraph_format.keep_with_next = True
 
     from io import BytesIO
 
