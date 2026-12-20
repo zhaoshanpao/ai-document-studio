@@ -1443,6 +1443,7 @@ async def generate_docx(
 # PPT生成接口
 # -----------------------------
 
+# Visual preview endpoint; final export reuses the confirmed slide JSON when supplied.
 @app.post("/api/preview-pptx")
 async def preview_pptx(
     title: str = Form(...),
