@@ -19,6 +19,7 @@ from worker import run_once, handle_marketing_draft, handle_market_research, han
 
 def setup_module():
     orders.DB_PATH = _worker_db_path
+    orders.init_db()
     apply_schema_migrations()
 
 
