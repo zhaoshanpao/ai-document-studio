@@ -265,17 +265,53 @@ async def verify_database_backup(
                         "SELECT name FROM sqlite_master WHERE type='table'"
                     ).fetchall()
                 }
-                required_tables = {"orders", "order_events"}
-                if not required_tables.issubset(tables):
-                    raise HTTPException(status_code=400, detail="备份缺少必要的订单或审计数据表")
-                order_columns = {
-                    row[1] for row in check.execute("PRAGMA table_info(orders)").fetchall()
+                required_tables = {
+                    "orders", "order_events", "ai_usage_events", "schema_migrations"
                 }
-                required_columns = {"order_no", "customer_name", "status", "created_at"}
-                if not required_columns.issubset(order_columns):
-                    raise HTTPException(status_code=400, detail="订单表结构不完整，无法确认备份兼容性")
+                if not required_tables.issubset(tables):
+                    raise HTTPException(
+                        status_code=400,
+                        detail="备份缺少订单、审计、AI用量或结构迁移数据表",
+                    )
+
+                required_columns_by_table = {
+                    "orders": {
+                        "order_no", "customer_name", "status", "created_at",
+                        "output_blob", "output_filename", "output_mime",
+                        "customer_token_hash",
+                    },
+                    "order_events": {"order_no", "event_type", "detail", "created_at"},
+                    "ai_usage_events": {
+                        "provider", "model", "status", "prompt_tokens",
+                        "completion_tokens", "total_tokens", "usage_source",
+                        "duration_ms", "created_at",
+                    },
+                    "schema_migrations": {"version", "description", "applied_at"},
+                }
+                for table_name, required_columns in required_columns_by_table.items():
+                    actual_columns = {
+                        row[1] for row in check.execute(
+                            f"PRAGMA table_info({table_name})"
+                        ).fetchall()
+                    }
+                    if not required_columns.issubset(actual_columns):
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"备份数据表结构不完整：{table_name}",
+                        )
+
+                schema_version = int(check.execute("PRAGMA user_version").fetchone()[0])
+                if schema_version < 1:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="备份缺少有效的数据库结构版本标记",
+                    )
                 order_count = check.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
                 event_count = check.execute("SELECT COUNT(*) FROM order_events").fetchone()[0]
+                usage_count = check.execute("SELECT COUNT(*) FROM ai_usage_events").fetchone()[0]
+                output_count = check.execute(
+                    "SELECT COUNT(*) FROM orders WHERE output_blob IS NOT NULL"
+                ).fetchone()[0]
         except sqlite3.DatabaseError as exc:
             raise HTTPException(status_code=400, detail="文件不是可读取的SQLite数据库备份") from exc
 
@@ -286,6 +322,9 @@ async def verify_database_backup(
             "integrity_check": integrity,
             "orders_count": order_count,
             "order_events_count": event_count,
+            "ai_usage_events_count": usage_count,
+            "orders_with_output_files_count": output_count,
+            "schema_version": schema_version,
             "restore_performed": False,
             "message": "备份结构与完整性检查通过；本接口只验证，不会覆盖或导入当前数据库。",
         }
