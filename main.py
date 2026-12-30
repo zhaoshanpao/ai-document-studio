@@ -215,7 +215,7 @@ PPT标题：{title}
 1. 根据主题复杂度生成8至12页，内容不足时宁可精简，不得凑页。
 2. 采用“封面—目录/背景—核心分析—案例/方案—总结展望”的叙事结构。
 3. 每页只表达一个核心观点，标题使用结论式表达。
-4. 页面类型必须有明显变化，按内容选择：content（要点/解释）、comparison（对比）、process（步骤流程）、timeline（时间线）、quote（观点金句）、stats（关键数字/指标）、matrix（四象限/矩阵）、diagram（关系/结构图）、section（章节过渡）、summary（总结）、cover（封面）。整份PPT至少使用4种正文页面类型；相邻页面不得重复类型；连续两页不得都使用普通content。
+4. 页面类型必须有明显变化，按内容选择：content（要点/解释）、comparison（对比）、process（步骤流程）、timeline（时间线）、chart（真实数据图表，仅在材料含至少两个数值时使用）、quote（观点金句）、stats（关键数字/指标）、matrix（四象限/矩阵）、diagram（关系/结构图）、section（章节过渡）、summary（总结）、cover（封面）。整份PPT至少使用4种正文页面类型；相邻页面不得重复类型；连续两页不得都使用普通content。
 5. 每页安排2至4条有信息量的要点，优先短句，避免整段照搬文章。
 6. 至少安排三种不同版式：左右对比、流程步骤、时间线、重点数字、案例卡片、引用金句、章节分隔；只在材料支持时使用。
 7. 每页可提供subtitle作为补充说明；points尽量控制在每条40字以内。
@@ -367,7 +367,7 @@ PPT标题：{title}
             if str(point).strip()
         ]
 
-        allowed_types = {"cover", "content", "comparison", "process", "timeline", "quote", "stats", "matrix", "diagram", "section", "summary"}
+        allowed_types = {"cover", "content", "comparison", "process", "timeline", "chart", "quote", "stats", "matrix", "diagram", "section", "summary"}
         slide_type = str(item.get("type", "content")).lower()
         if slide_type not in allowed_types:
             slide_type = "content"
@@ -1829,7 +1829,7 @@ async def generate_pptx(
     }
     theme = themes.get(style, themes["科技风"])
 
-    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.enum.shapes import MSO_SHAPE, MSO_CONNECTOR
     from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
     from pptx.oxml.xmlchemy import OxmlElement
 
@@ -2196,8 +2196,10 @@ async def generate_pptx(
                         add_shape(slide, MSO_SHAPE.RECTANGLE, 2.05, y+0.72, 9.7, 0.012, theme["muted"])
 
         else:
-            add_header(slide, index + 1, slide_title)
-            if subtitle:
+            custom_types = {"section", "diagram", "matrix", "chart"}
+            if slide_type not in custom_types:
+                add_header(slide, index + 1, slide_title)
+            if subtitle and slide_type not in custom_types:
                 add_text(slide, subtitle, 0.78, 1.88, 11.7, 0.42, 11, theme["muted"])
 
             if slide_type == "section":
@@ -2235,11 +2237,21 @@ async def generate_pptx(
                 add_text(slide, slide_title[:18], cx-0.88, cy-0.48, 1.76, 0.92, 15, theme["bg"] if style == "科技风" else (255,255,255), True, PP_ALIGN.CENTER)
                 import math
                 radius_x, radius_y = 4.25, 1.72
+                node_positions = []
                 for j, point in enumerate(nodes):
                     angle = -math.pi/2 + (2*math.pi*j/len(nodes))
                     nx = cx + math.cos(angle)*radius_x
                     ny = cy + math.sin(angle)*radius_y
-                    # 连接线用细矩形近似，方向交替，节点位置保持在画布内
+                    node_positions.append((nx, ny))
+                for nx, ny in node_positions:
+                    connector = slide.shapes.add_connector(
+                        MSO_CONNECTOR.STRAIGHT,
+                        Inches(cx), Inches(cy), Inches(nx), Inches(ny)
+                    )
+                    connector.line.color.rgb = PPTRGBColor(*theme["muted"])
+                    connector.line.width = PPTPt(1.35)
+                for j, point in enumerate(nodes):
+                    nx, ny = node_positions[j]
                     add_shape(slide, MSO_SHAPE.OVAL, nx-0.07, ny-0.07, 0.14, 0.14, theme["accent"])
                     box_w, box_h = 2.55, 0.88
                     bx = min(10.55, max(0.25, nx-box_w/2))
@@ -2249,8 +2261,8 @@ async def generate_pptx(
                     add_text(slide, point, bx+0.12, by+0.32, box_w-0.24, 0.48, 11, theme["text"], True)
             elif slide_type == "matrix":
                 # 2x2矩阵：用于维度分析、优先级、利弊或四类归纳
-                matrix_points = (points + ["待补充"]*4)[:4]
-                labels = ["01 / 关键维度", "02 / 主要机会", "03 / 现实挑战", "04 / 行动建议"]
+                matrix_points = points[:4]
+                labels = ["01 / 维度一", "02 / 维度二", "03 / 维度三", "04 / 维度四"]
                 for j, point in enumerate(matrix_points):
                     col, row = j % 2, j // 2
                     x, y = 0.95 + col*5.85, 2.42 + row*1.82
@@ -2262,6 +2274,31 @@ async def generate_pptx(
                         add_shape(slide, MSO_SHAPE.RECTANGLE, x, y, 5.35, 1.48, theme["card"], theme["muted"])
                         add_text(slide, labels[j], x+0.22, y+0.14, 4.85, 0.28, 10, theme["accent"], True)
                         add_text(slide, point, x+0.22, y+0.52, 4.88, 0.78, 15, theme["text"], j == 0)
+            elif slide_type == "chart":
+                # 只从模型给出的原文要点提取数值，不生成或猜测数据
+                chart_rows = []
+                for point in points[:6]:
+                    match = re.search(r"[-+]?\d+(?:\.\d+)?", point.replace(",", ""))
+                    if match:
+                        try:
+                            chart_rows.append((point, float(match.group(0))))
+                        except ValueError:
+                            pass
+                chart_rows = chart_rows[:6]
+                if len(chart_rows) >= 2:
+                    max_value = max(abs(value) for _, value in chart_rows) or 1.0
+                    chart_left, chart_top, chart_width = 3.25, 2.45, 7.75
+                    row_gap = min(0.72, 3.9 / len(chart_rows))
+                    for j, (label, value) in enumerate(chart_rows):
+                        y = chart_top + j * row_gap
+                        add_text(slide, label[:28], 0.95, y+0.02, 2.15, 0.42, 11, theme["text"])
+                        bar_w = max(0.08, chart_width * abs(value) / max_value)
+                        add_shape(slide, MSO_SHAPE.RECTANGLE, chart_left, y+0.08, bar_w, 0.28, theme["accent"])
+                        add_text(slide, f"{value:g}", min(11.15, chart_left+bar_w+0.12), y+0.01, 1.0, 0.38, 12, theme["title"], True)
+                else:
+                    add_text(slide, "原始材料中缺少至少两项可比较的数值，未生成数据图表。", 1.15, 2.75, 10.8, 0.8, 19, theme["title"], True)
+                    for j, point in enumerate(points[:4]):
+                        add_text(slide, f"—  {point}", 1.2, 3.75+j*0.55, 10.5, 0.42, 13, theme["text"])
             elif slide_type == "quote":
                 quote = points[0] if points else subtitle or slide_title
                 add_shape(slide, MSO_SHAPE.ROUNDED_RECTANGLE, 0.95, 2.55, 11.4, 3.0, theme["card"], theme["accent"])
